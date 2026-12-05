@@ -24,6 +24,51 @@ NAMA_ENTRI="kabatask-c.desktop"
 # nama entri versi Python (paket "kabatask"): yang lama, yang harus diganti
 NAMA_LAMA="kabatask.desktop io.github.kabako.kabatask.desktop"
 
+
+# ------------------------------------------------- pintasan papan tuts (XFCE)
+# Ctrl+Shift+Esc disimpan BUKAN di berkas .desktop, melainkan di kanal xfconf
+# "xfce4-keyboard-shortcuts" sebagai perintah shell. Itu sebabnya pintasan lama
+# tetap menunjuk "kabatask" (versi Python) walau menunya sudah diganti.
+KANAL_TUTS=xfce4-keyboard-shortcuts
+
+punya_xfconf() { command -v xfconf-query >/dev/null 2>&1; }
+
+# daftar tombol yang perintahnya masih menyebut versi Python
+tuts_python() {
+    punya_xfconf || return 0
+    # 2>/dev/null: xfconf-query mencetak pesan D-Bus ke stderr, dan kalau
+    # stdout-nya dialirkan lewat pipa, stderr harus dibuang per perintah —
+    # bukan pada pipe (kalau tidak, pesan D-Bus ikut terbaca sebagai entri).
+    xfconf-query -c $KANAL_TUTS -l -v 2>/dev/null |
+    while IFS= read -r baris; do
+        baris=$(printf '%s' "$baris" | tr -d '\r')
+        case $baris in
+            /commands/custom/*)
+                perintah=$(printf '%s' "$baris" | awk '{$1=""; sub(/^ +/, ""); print}')
+                case $perintah in
+                    kabatask|kabatask\ *|*/kabatask|*/kabatask\ *)
+                        printf '%s\n' "$baris" ;;
+                esac
+                ;;
+        esac
+    done
+    return 0
+}
+
+# $1 = perintah pengganti (mis. "kabatask-c" atau "kabatask-c --kinerja")
+ganti_tuts() {
+    _baru=$1
+    _n=0
+    _daftar=$(tuts_python)
+    [ -n "$_daftar" ] || { pesan "  tidak ada pintasan papan tuts versi Python"; return 0; }
+    printf '%s\n' "$_daftar" | while IFS= read -r baris; do
+        tombol=${baris%% *}
+        xfconf-query -c $KANAL_TUTS -p "$tombol" -n -t string -s "$_baru" 2>/dev/null &&
+            pesan "  tuts     $tombol -> $_baru"
+    done
+    return 0
+}
+
 # ---------------------------------------------------------------- keluaran
 pesan() { printf '%s\n' "$*"; }
 kepala() { printf '\n%s\n' "$*"; }
@@ -120,6 +165,22 @@ aksi_status() {
     done
     [ "$_ada" = 0 ] && pesan "  tidak ada"
 
+    kepala "pintasan papan tuts (Ctrl+Shift+Esc dsb.):"
+    if ! punya_xfconf; then
+        pesan "  xfconf-query tidak ada (bukan XFCE)"
+    else
+        _t=$(tuts_python)
+        if [ -n "$_t" ]; then
+            printf '%s\n' "$_t" | while IFS= read -r b; do
+                kunci=$(printf '%s' "$b" | awk '{print $1}')
+                cmd=$(printf '%s' "$b" | awk '{$1=""; sub(/^ +/, ""); print}')
+                pesan "  MATI  $kunci  ->  $cmd"
+            done
+        else
+            pesan "  tidak ada yang menunjuk versi Python"
+        fi
+    fi
+
     kepala "pintasan Desktop:"
     if [ -f "$AKAR_DESKTOP/$NAMA_ENTRI" ]; then
         pesan "  ada    $AKAR_DESKTOP/$NAMA_ENTRI"
@@ -130,6 +191,17 @@ aksi_status() {
 }
 
 # ------------------------------------------------------------ pasang/bersih
+aksi_tuts() {
+    punya_xfconf || { pesan "xfconf-query tidak ada; pintasan papan tuts hanya di XFCE."; return 1; }
+    if [ -z "$(tuts_python)" ]; then
+        pesan "Tidak ada pintasan papan tuts yang menunjuk versi Python."
+        return 0
+    fi
+    ganti_tuts "$BINER"
+    pesan "Selesai. Perubahan langsung berlaku (tidak perlu keluar-masuk sesi)."
+    return 0
+}
+
 aksi_bersih() {
     _n=0
     for f in $(daftar_desktop); do
@@ -184,6 +256,10 @@ aksi_pasang() {
         pesan "  panel    $f (ditimpa, cadangan .bak)"
     done
 
+    # 4. pintasan papan tuts (Ctrl+Shift+Esc dkk.) yang masih memanggil
+    #    "kabatask" — sumber pesan "Failed to execute child process kabatask".
+    ganti_tuts "$BINER"
+
     perbarui_cache
     kepala "selesai."
     pesan "Kalau ikon di panel/desktop masih lama, jalankan:"
@@ -193,17 +269,19 @@ aksi_pasang() {
 
 case ${1:-pasang} in
     status|periksa)  aksi_status ;;
+    tuts|pintasan)   aksi_tuts ;;
     pasang|buat|ganti) aksi_pasang ;;
     bersihkan|bersih) aksi_bersih ;;
     -h|--help|bantuan)
-        pesan "pakai: kabatask-shortcut [status|pasang|bersihkan]"
+        pesan "pakai: kabatask-shortcut [status|pasang|bersihkan|tuts]"
         pesan "  status     periksa tanpa mengubah"
         pesan "  pasang     buat entri menu + pintasan Desktop (bawaan)"
         pesan "  bersihkan  buang sisa entri KabaTask versi Python"
+        pesan "  tuts       betulkan pintasan papan tuts (Ctrl+Shift+Esc) saja"
         ;;
     *)
         pesan "perintah tidak dikenal: $1"
-        pesan "pakai: kabatask-shortcut [status|pasang|bersihkan]"
+        pesan "pakai: kabatask-shortcut [status|pasang|bersihkan|tuts]"
         exit 2
         ;;
 esac
