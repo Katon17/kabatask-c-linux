@@ -6,7 +6,12 @@ ringan untuk laptop tua, **tanpa Python**.
 Dibangun dengan **C11 + Tk (dilink statis)**. Tidak perlu `python3`, tidak perlu
 `python3-tk`, tidak perlu GTK. Satu berkas biner, langsung jalan.
 
-> **Status: M2 selesai** — tabel proses kini menampilkan **proses sungguhan**
+> **Status: M3 selesai** — tampilan disusun seperti Windows 11 Task Manager:
+> sidebar kiri (Proses / Kinerja / Tentang), kartu ringkasan CPU·Memori·Disk·
+> Jaringan, tabel proses dengan nomor PID, halaman Kinerja bergrafik, dan
+> halaman Tentang dengan kredit + tautan donasi.
+>
+> **M2** — tabel proses menampilkan **proses sungguhan**
 > dari `/proc` (bukan data tiruan), dikelompokkan per aplikasi, dengan kotak
 > cari, tombol jeda, dan pergantian bahasa ID/EN tanpa restart. Versi Python
 > tetap menjadi versi stabil sampai M3 (halaman performa) selesai.
@@ -22,10 +27,10 @@ Banyak pengguna Linux menghindari aplikasi Python karena harus memasang
 |---|---|---|
 | Dependensi paket | `python3 (>= 3.8)`, `python3-tk` | `libc6`, `libfreetype6`, `libfontconfig1`, `libx11-6` |
 | `python3` diperlukan? | ya | **tidak** |
-| RSS saat UI tampil | 20,9 MiB | **11,1 MiB** |
+| RSS saat UI tampil | 20,9 MiB | **12,2 MiB** |
 | Waktu sampai UI tampil | 70,9 ms | **34,6 ms** |
 | Baca `/proc` per proses | 0,012 ms | **0,004 ms** |
-| Ukuran `.deb` | 100 KB | 1,73 MB |
+| Ukuran `.deb` | 100 KB | 1,72 MB |
 
 Angka di atas hasil ukur nyata pada satu mesin yang sama dengan UI identik
 (`ttk::treeview`, 200 baris). Rinciannya ada di [HASIL-UKUR.md](HASIL-UKUR.md).
@@ -116,6 +121,16 @@ Proses yang memakai satu core penuh pada mesin 4 thread tampil **25 %**.
 berjalan", dan Tk membuang hasil sisipan sebelumnya. Karena itu `gambar()`
 menyusun seluruh perintah dalam satu buffer, lalu menjalankannya sekali.
 
+**Halaman memakai grid, bukan place.** Dulu tiap halaman memakai `place`, dan
+`place forget` pada halaman juga menghapus penempatan induknya sehingga seluruh
+area isi ikut menyusut. Sekarang semua halaman berbagi satu sel grid; yang tidak
+aktif di-`grid remove`.
+
+**Satu galat Tcl membatalkan sisa skrip.** Karena seluruh perintah dijalankan
+dalam satu `Tcl_Eval`, satu perintah yang gagal (mis. `grid remove` pada halaman
+yang sudah tidak terkelola) membuat perintah sesudahnya tidak jalan. Semua
+perintah yang boleh gagal dibungkus `catch`.
+
 **Detak 1000 ms.** Sesuai keputusan sebelumnya: tidak ada alasan mempercepat
 detak. Satu detak = satu pembacaan `/proc` (± 0,4 ms untuk 90 proses).
 
@@ -181,8 +196,9 @@ objdump -T /usr/bin/kabatask-c | grep -oP 'GLIBC_[0-9.]+' | sort -uV | tail -1
 
 - [x] **M1** — kerangka + sampler `/proc` (CPU %, memori, PSS), 32 asersi
 - [x] **M2** — tabel proses dari `/proc` + kotak cari + jeda + i18n id/en
-- [ ] **M3** — halaman performa + grafik
-- [ ] **M4** — About, ikon, `.deb`, rilis otomatis
+- [x] **M3** — tata letak ala Windows 11: sidebar, kartu ringkasan, halaman
+  Kinerja bergrafik, halaman Tentang
+- [ ] **M4** — rilis otomatis + ikon sempurna
 
 ---
 

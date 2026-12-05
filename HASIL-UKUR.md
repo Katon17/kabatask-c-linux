@@ -1,5 +1,9 @@
 # KabaTask-C — bukti konsep bahasa C
 
+> **Tambahan M3 (tata letak ala Windows 11, sidebar + 3 halaman):** RSS **12,1–12,2 MiB**,
+> bangun UI + sampel awal **53–63 ms**. Tambahan ±0,5 MiB dibanding M2 berasal dari
+> sidebar, kartu ringkasan, kanvas grafik, dan halaman Tentang. glibc tetap **2.35**.
+>
 > **Tambahan M2 (versi sungguhan, bukan lagi prototipe):** RSS **11,6–11,8 MiB**,
 > bangun UI + sampel awal **30–50 ms** (median 45 ms), 90 proses / 80 grup.
 > Tabel terisi proses nyata dari `/proc`; `make uji-ui` memeriksa 12 hal tanpa

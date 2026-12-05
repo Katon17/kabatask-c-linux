@@ -93,11 +93,32 @@ int pk_detak(struct pk_app *app)
         return -1;
 
     /* --- CPU sistem --- */
+    static struct pk_iosys io_lalu;
+    static int ada_io = 0;
+    struct pk_iosys io;
+    pk_read_iosys(&io);
+
     static struct pk_system sys_lalu;
     static int ada_lalu = 0;
-    if (ada_lalu)
+    if (ada_lalu) {
         app->cpu_sistem = pk_system_cpu_pct(sys_lalu.cpu_total, sys_lalu.cpu_idle,
                                             sys.cpu_total, sys.cpu_idle);
+        if (ada_io) {
+            unsigned long long db = io.disk_sector_baca >= io_lalu.disk_sector_baca
+                                        ? io.disk_sector_baca - io_lalu.disk_sector_baca : 0;
+            unsigned long long dt = io.disk_sector_tulis >= io_lalu.disk_sector_tulis
+                                        ? io.disk_sector_tulis - io_lalu.disk_sector_tulis : 0;
+            unsigned long long rx = io.net_rx >= io_lalu.net_rx
+                                        ? io.net_rx - io_lalu.net_rx : 0;
+            unsigned long long tx = io.net_tx >= io_lalu.net_tx
+                                        ? io.net_tx - io_lalu.net_tx : 0;
+            /* detak 1 detik → sektor*512 bita = B/detik */
+            app->disk_mb_s = (double)(db + dt) * 512.0 / 1048576.0;
+            app->net_kb_s = (double)(rx + tx) / 1024.0;
+        }
+    }
+    io_lalu = io;
+    ada_io = 1;
     sys_lalu = sys;
     ada_lalu = 1;
 

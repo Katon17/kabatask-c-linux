@@ -1,198 +1,178 @@
-/* ui.c — antarmuka KabaTask-C dalam Tk, dibangun dari C.
+/* ui.c — antarmuka KabaTask-C, disusun seperti Windows 11 Task Manager:
  *
- * Tampilan mengikuti versi Python: tema gelap, judul halaman, tabel proses
- * dengan kolom Nama/PID/Pengguna/Status/CPU/Memori/Thread, bilah status di
- * bawah, dan kotak cari. Data berasal dari sampler /proc (bukan tiruan).
+ *   ┌───────────────────────────────────────────────────────────────┐
+ *   │ KabaTask-C              [ID][EN]            [Jeda]            │  bilah atas
+ *   ├──────────┬────────────────────────────────────────────────────┤
+ *   │ Proses   │  ┌ CPU ┐ ┌ Memori ┐ ┌ Disk ┐ ┌ Jaringan ┐          │  kartu
+ *   │ Kinerja  │  └─────┘ └────────┘ └──────┘ └──────────┘          │
+ *   │ Tentang  │  [Cari……]  □ Tampilkan proses sistem               │
+ *   │          │  Nama / PID / Pengguna / Status / CPU / Memori /   │  tabel
+ *   │          │  Thread                                             │
+ *   ├──────────┴────────────────────────────────────────────────────┤
+ *   │ 226 proses · 210 grup · CPU 24% · RAM 65%         CPU 4×     │  status
+ *   └───────────────────────────────────────────────────────────────┘
+ *
+ * Catatan penting: seluruh perintah Tcl disusun dalam satu buffer lalu
+ * dijalankan dengan SATU Tcl_Eval. Mengirim perintah satu per satu membuat Tk
+ * membuang sisipan sebelumnya — tabel jadi kosong.
  */
-#define _POSIX_C_SOURCE 200809L
 #include "ui.h"
+
 #include "model.h"
 #include "tkwrap.h"
 
-#include <stdio.h>
 #include <ctype.h>
+#include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
-/* ---------- tema, sama dengan versi Python ---------- */
-#define WARNA_BG      "#1c1c1c"
-#define WARNA_PANEL   "#252526"
-#define WARNA_FG      "#eaeaea"
-#define WARNA_FG_DIM  "#a8a8a8"
+#ifndef PK_VERSI_TEKS
+#if defined(KABATASK_VERSI)
+#define PK_VERSI_TEKS KABATASK_VERSI
+#else
+#define PK_VERSI_TEKS "0.0.0"
+#endif
+#endif
+
+/* --- palet gelap, mengikuti Windows 11 ---------------------------------- */
+#define WARNA_BG      "#202020"
+#define WARNA_PANEL   "#272727"
+#define WARNA_PANEL2  "#2d2d2d"
+#define WARNA_GARIS   "#3a3a3a"
+#define WARNA_TEKS    "#f2f2f2"
+#define WARNA_REDUP   "#a8a8a8"
 #define WARNA_AKSEN   "#4cc2ff"
-#define WARNA_GRID    "#383838"
-#define WARNA_SEL     "#2b4f66"
-#define WARNA_HEAD    "#2d2d30"
+#define WARNA_ZEBRA   "#262626"
 
-/* ---------- teks dua bahasa ---------- */
-static const char *T_judul[2]        = {"Proses", "Processes"};
-static const char *T_cari[2]         = {"Cari", "Search"};
-static const char *T_kol_nama[2]     = {"Nama", "Name"};
-static const char *T_kol_pid[2]      = {"PID", "PID"};
-static const char *T_kol_user[2]     = {"Pengguna", "User"};
-static const char *T_kol_status[2]   = {"Status", "Status"};
-static const char *T_kol_cpu[2]      = {"CPU", "CPU"};
-static const char *T_kol_mem[2]      = {"Memori", "Memory"};
-static const char *T_kol_thread[2]   = {"Thread", "Threads"};
-static const char *T_ringkas[2]      = {"%d proses · %d grup · CPU %.0f%% · RAM %.0f%%",
-                                        "%d procs · %d groups · CPU %.0f%% · RAM %.0f%%"};
-static const char *T_pause[2]        = {"Jeda", "Pause"};
-static const char *T_lanjut[2]       = {"Lanjut", "Resume"};
-static const char *T_sistem[2]       = {"Tampilkan sistem", "Show system"};
+#define FONT          "{{DejaVu Sans} 9}"
+#define FONT_KECIL    "{{DejaVu Sans} 8}"
+#define FONT_JUDUL    "{{DejaVu Sans} 20}"
+#define FONT_ANGKA    "{{DejaVu Sans} 13}"
+#define FONT_TAB      "{{DejaVu Sans} 10}"
 
 struct pk_ui {
-    struct pk_app app;
     Tcl_Interp *interp;
+    struct pk_app app;
+
     int jeda;
+    int halaman;            /* 0 = Proses, 1 = Kinerja, 2 = Tentang */
     int indeks_terpilih;
-    double cpu_sistem;
+    int skrip_bahasa;       /* 0 = id, 1 = en */
+
+    /* riwayat untuk grafik (60 sampel = 60 detik) */
+    double riwayat_cpu[60];
+    double riwayat_mem[60];
+    int nriwayat;
 };
 
-/* ---------- pewarnaan tabel ---------- */
-static void pasang_gaya(Tcl_Interp *interp)
-{
-    char skrip[2048];
-    snprintf(skrip, sizeof skrip,
-        "set bg {%s}; set panel {%s}; set fg {%s}; set dim {%s};"
-        "ttk::style theme use clam;"
-        "ttk::style configure TFrame -background $bg;"
-        "ttk::style configure Dark.Treeview"
-        "  -background $bg -fieldbackground $bg -foreground $fg"
-        "  -rowheight 21 -borderwidth 0 -font {{DejaVu Sans} 9};"
-        "ttk::style configure Dark.Treeview.Heading"
-        "  -background %s -foreground $fg -relief flat -font {{DejaVu Sans} 9};"
-        "ttk::style map Dark.Treeview -background [list selected %s];"
-        "ttk::style map Dark.Treeview -foreground [list selected $fg];"
-        "ttk::style layout Dark.Treeview {Treeview.treearea -sticky nswe};"
-        "ttk::style configure TLabel -background $bg -foreground $fg;"
-        "ttk::style configure Dim.TLabel -background $bg -foreground $dim"
-        "  -font {{DejaVu Sans} 8};"
-        "ttk::style configure TButton -background %s -foreground $fg;"
-        "ttk::style configure TEntry -fieldbackground %s -foreground $fg"
-        "  -insertcolor $fg;",
-        WARNA_BG, WARNA_PANEL, WARNA_FG, WARNA_FG_DIM,
-        WARNA_HEAD, WARNA_SEL, WARNA_PANEL, WARNA_PANEL);
-    tk_wajib(interp, skrip);
-}
+/* --- teks dua bahasa ---------------------------------------------------- */
 
-/* ---------- bangun kerangka UI ---------- */
-static void bangun(struct pk_ui *ui)
-{
-    Tcl_Interp *i = ui->interp;
-    const char *b = "id";
+static const char *T_judul[2]   = {"Proses", "Processes"};
+static const char *T_kinerja[2] = {"Kinerja", "Performance"};
+static const char *T_tentang[2] = {"Tentang", "About"};
+static const char *T_cari[2]    = {"Cari nama atau PID", "Search name or PID"};
+static const char *T_sistem[2]  = {"Tampilkan proses sistem", "Show system processes"};
+static const char *T_jeda[2]    = {"Jeda", "Pause"};
+static const char *T_lanjut[2]  = {"Lanjut", "Resume"};
 
-    char skrip[4096];
-    snprintf(skrip, sizeof skrip,
-        /* jendela */
-        "wm title . {KabaTask-C};"
-        "wm geometry . 1000x640;"
-        "wm minsize . 760 430;"
-        ". configure -background %s;"
+static const char *T_kol_nama[2]   = {"Nama", "Name"};
+static const char *T_kol_pid[2]    = {"PID", "PID"};
+static const char *T_kol_user[2]   = {"Pengguna", "User"};
+static const char *T_kol_status[2] = {"Status", "Status"};
+static const char *T_kol_cpu[2]    = {"CPU", "CPU"};
+static const char *T_kol_mem[2]    = {"Memori", "Memory"};
+static const char *T_kol_thread[2] = {"Thread", "Threads"};
 
-        /* judul halaman */
-        "ttk::frame .atas;"
-        "ttk::label .atas.judul -text {%s} -font {{DejaVu Sans} 16};"
-        "pack .atas.judul -side left -pady {10 6} -padx 16;"
-        "ttk::button .atas.pause -text {%s} -command {kabatask_pause};"
-        "pack .atas.pause -side right -padx {0 16};"
-        "pack .atas -fill x;"
+static const char *T_kartu_cpu[2]  = {"CPU", "CPU"};
+static const char *T_kartu_mem[2]  = {"Memori", "Memory"};
+static const char *T_kartu_disk[2] = {"Disk", "Disk"};
+static const char *T_kartu_net[2]  = {"Jaringan", "Network"};
 
-        /* kotak cari + sakelar sistem */
-        "ttk::frame .cari;"
-        "ttk::label .cari.l -text {%s};"
-        "pack .cari.l -side left -padx {16 6};"
-        "ttk::entry .cari.e -width 34 -textvariable ::cari;"
-        "bind .cari.e <KeyRelease> {kabatask_saring};"
-        "pack .cari.e -side left;"
-        "ttk::checkbutton .cari.c -text {%s} -variable ::tampil_sistem"
-        "  -command {kabatask_sistem};"
-        "pack .cari.c -side right -padx 16;"
-        "pack .cari -fill x -pady {0 8};"
+static const char *T_ringkas[2] = {
+    "%d proses · %d grup · CPU %.0f%% · RAM %.0f%%",
+    "%d processes · %d groups · CPU %.0f%% · RAM %.0f%%"};
 
-        /* bilah status — dipasang sebelum tabel: pack memberi ruang sesuai urutan */
-        "ttk::frame .status;"
-        "ttk::label .status.kiri -text {} -style Dim.TLabel;"
-        "pack .status.kiri -side left -padx 16 -pady 4;"
-        "ttk::label .status.kanan -text {} -style Dim.TLabel;"
-        "pack .status.kanan -side right -padx 16 -pady 4;"
-        "pack .status -fill x -side bottom;"
 
-        /* tabel proses */
-        "ttk::frame .bingkai;"
-        "ttk::scrollbar .bingkai.sb -orient vertical -command {.t yview};"
-        "ttk::treeview .t -style Dark.Treeview"
-        "  -columns {pid user status cpu mem thread} -show {tree headings}"
-        "  -yscrollcommand {.bingkai.sb set} -selectmode browse;"
-        ".t heading #0 -text {%s} -anchor w;"
-        ".t heading pid -text {%s} -anchor e;"
-        ".t heading user -text {%s} -anchor w;"
-        ".t heading status -text {%s} -anchor w;"
-        ".t heading cpu -text {%s} -anchor e;"
-        ".t heading mem -text {%s} -anchor e;"
-        ".t heading thread -text {%s} -anchor e;"
-        ".t column #0 -width 260 -stretch 1;"
-        ".t column pid -width 70 -anchor e -stretch 0;"
-        ".t column user -width 100 -anchor w -stretch 0;"
-        ".t column status -width 90 -anchor w -stretch 0;"
-        ".t column cpu -width 65 -anchor e -stretch 0;"
-        ".t column mem -width 110 -anchor e -stretch 0;"
-        ".t column thread -width 70 -anchor e -stretch 0;"
-        "pack .bingkai.sb -side right -fill y;"
-        "pack .t -side left -fill both -expand 1;"
-        "pack .bingkai -fill both -expand 1 -padx {16 8};"
+static const char *T_kredit[2] = {
+    "Dibuat oleh Katon Bagaskoro",
+    "Made by Katon Bagaskoro"};
+static const char *T_ai[2] = {
+    "Dikembangkan bersama 19 model AI",
+    "Built with 19 AI models"};
+static const char *T_donasi[2] = {"Dukung pengembangan:", "Support development:"};
+static const char *T_lisensi[2] = {"Lisensi MIT", "MIT License"};
 
-        /* bilah status (dipasang sebelum tabel, lihat urutan pack) */
-
-        /* tombol bahasa, di baris atas */
-        "ttk::button .atas.id -text ID -width 3 -command {kabatask_setbhs 0};"
-        "ttk::button .atas.en -text EN -width 3 -command {kabatask_setbhs 1};"
-        "pack .atas.en -side right -padx {0 8};"
-        "pack .atas.id -side right;",
-
-        WARNA_BG,
-        T_judul[0], T_pause[0], T_cari[0], T_sistem[0],
-        T_kol_nama[0], T_kol_pid[0], T_kol_user[0], T_kol_status[0],
-        T_kol_cpu[0], T_kol_mem[0], T_kol_thread[0]);
-    tk_wajib(i, skrip);
-
-    /* variabel yang dipakai tombol */
-    tk_wajib(i, "set ::tampil_sistem 1; set ::bhs 0; set ::cari {};");
-    (void)b;
-}
-
-/* ---------- perintah yang dipanggil dari Tk ---------- */
-static int cmd_pause(ClientData cd, Tcl_Interp *i, int argc, const char *argv[])
-{
-    struct pk_ui *ui = cd;
-    (void)argc; (void)argv;
-    ui->jeda = !ui->jeda;
-    char skrip[256];
-    snprintf(skrip, sizeof skrip, ".atas.pause configure -text {%s};",
-             T_pause[ui->app.bahasa][0] ? (ui->jeda ? T_lanjut[ui->app.bahasa]
-                                                   : T_pause[ui->app.bahasa]) : "Pause");
-    tk_jalan(i, skrip, NULL, 0);
-    return TCL_OK;
-}
-
-static int cmd_sistem(ClientData cd, Tcl_Interp *i, int argc, const char *argv[])
-{
-    struct pk_ui *ui = cd;
-    (void)argc; (void)argv; (void)i;
-    ui->app.tampil_sistem = !ui->app.tampil_sistem;
-    return TCL_OK;
-}
+/* --- perkakas ----------------------------------------------------------- */
 
 static void gambar(struct pk_ui *ui);
 
-/* Nama status yang mudah dibaca (huruf /proc/<pid>/stat). */
+/* Penyusun skrip yang tumbuh sendiri. */
+struct penyusun {
+    char *isi;
+    size_t pos, kapasitas;
+    int gagal;
+};
+
+static void ps_awal(struct penyusun *p)
+{
+    p->kapasitas = 8192;
+    p->pos = 0;
+    p->gagal = 0;
+    p->isi = malloc(p->kapasitas);
+    if (p->isi)
+        p->isi[0] = '\0';
+    else
+        p->gagal = 1;
+}
+
+static void ps_tambah(struct penyusun *p, const char *format, ...)
+{
+    if (p->gagal)
+        return;
+    va_list ap;
+    for (;;) {
+        va_start(ap, format);
+        int perlu = vsnprintf(p->isi + p->pos, p->kapasitas - p->pos, format, ap);
+        va_end(ap);
+        if (perlu >= 0 && (size_t)perlu < p->kapasitas - p->pos) {
+            p->pos += (size_t)perlu;
+            return;
+        }
+        size_t baru = p->kapasitas * 2 + (size_t)(perlu > 0 ? perlu : 0);
+        char *tmp = realloc(p->isi, baru);
+        if (!tmp) {
+            p->gagal = 1;
+            return;
+        }
+        p->isi = tmp;
+        p->kapasitas = baru;
+    }
+}
+
+/* Jalankan seluruh skrip yang terkumpul. */
+static void ps_jalan(Tcl_Interp *interp, struct penyusun *p)
+{
+    if (p->gagal || !p->isi) {
+        free(p->isi);
+        return;
+    }
+    char galat[512];
+    if (tk_jalan(interp, p->isi, galat, sizeof galat) != 0 &&
+        getenv("KABATASK_DEBUG"))
+        fprintf(stderr, "galat UI: %s\n", galat);
+    free(p->isi);
+    p->isi = NULL;
+}
+
+/* Nama status yang mudah dibaca. */
 static const char *nama_status(char kode, int bahasa)
 {
-    static const char *id[] = {"Berjalan", "Tidur", "Tidur", "Berhenti",
+    static const char *id[] = {"Berjalan", "Tidur", "Menunggu", "Berhenti",
                                "Zombi", "Mati", "Bangun", "Parkir", "Idle"};
-    static const char *en[] = {"Running", "Sleeping", "Sleeping", "Stopped",
+    static const char *en[] = {"Running", "Sleeping", "Waiting", "Stopped",
                                "Zombie", "Dead", "Wakekill", "Parked", "Idle"};
-    int i = -1;
+    int i;
     switch (kode) {
     case 'R': i = 0; break;
     case 'S': i = 1; break;
@@ -208,71 +188,416 @@ static const char *nama_status(char kode, int bahasa)
     return bahasa ? en[i] : id[i];
 }
 
-/* Isi kotak cari disimpan ke model, lalu tabel digambar ulang. */
-static int cmd_saring(ClientData cd, Tcl_Interp *i, int argc, const char *argv[])
+/* --- pembangunan antarmuka sekali jalan -------------------------------- */
+
+static void pasang_gaya(Tcl_Interp *i)
 {
-    struct pk_ui *ui = cd;
-    (void)argc; (void)argv;
-    const char *isi = Tcl_GetVar(i, "cari", TCL_GLOBAL_ONLY);
-    snprintf(ui->app.cari, sizeof ui->app.cari, "%s", isi ? isi : "");
-    gambar(ui);
-    return TCL_OK;
+    struct penyusun p;
+    ps_awal(&p);
+    ps_tambah(&p, "ttk::style theme use clam;");
+    ps_tambah(&p, "ttk::style configure TFrame -background %s;", WARNA_BG);
+    ps_tambah(&p, "ttk::style configure TLabel -background %s -foreground %s;",
+              WARNA_BG, WARNA_TEKS);
+    ps_tambah(&p, "ttk::style configure Dim.TLabel -background %s -foreground %s -font %s;",
+              WARNA_BG, WARNA_REDUP, FONT_KECIL);
+    ps_tambah(&p, "ttk::style configure TButton -background %s -foreground %s -borderwidth 0 "
+                  "-padding {10 5} -font %s;", WARNA_PANEL2, WARNA_TEKS, FONT);
+    ps_tambah(&p, "ttk::style map TButton -background [list active #3a3a3a pressed #1a1a1a];");
+    ps_tambah(&p, "ttk::style configure TCheckbutton -background %s -foreground %s -font %s;",
+              WARNA_BG, WARNA_TEKS, FONT);
+    ps_tambah(&p, "ttk::style map TCheckbutton -background [list active %s];", WARNA_BG);
+    ps_tambah(&p, "ttk::style configure TEntry -fieldbackground %s -foreground %s "
+                  "-insertcolor %s -borderwidth 0 -padding 5 -font %s;",
+              WARNA_PANEL2, WARNA_TEKS, WARNA_TEKS, FONT);
+
+    /* kartu ringkasan */
+    ps_tambah(&p, "ttk::style configure Kartu.TFrame -background %s -relief flat;", WARNA_PANEL);
+    ps_tambah(&p, "ttk::style configure KartuJudul.TLabel -background %s -foreground %s -font %s;",
+              WARNA_PANEL, WARNA_REDUP, FONT_KECIL);
+    ps_tambah(&p, "ttk::style configure KartuAngka.TLabel -background %s -foreground %s -font %s;",
+              WARNA_PANEL, WARNA_TEKS, FONT_ANGKA);
+
+    /* tabel */
+    ps_tambah(&p, "ttk::style configure Dark.Treeview -background %s -fieldbackground %s "
+                  "-foreground %s -rowheight 24 -borderwidth 0 -font %s;",
+              WARNA_BG, WARNA_BG, WARNA_TEKS, FONT);
+    ps_tambah(&p, "ttk::style configure Dark.Treeview.Heading -background %s -foreground %s "
+                  "-relief flat -borderwidth 0 -font %s;",
+              WARNA_BG, WARNA_REDUP, FONT_KECIL);
+    ps_tambah(&p, "ttk::style map Dark.Treeview -background [list selected #2b4f66];");
+    ps_tambah(&p, "ttk::style map Dark.Treeview -foreground [list selected #ffffff];");
+    ps_tambah(&p, "ttk::style layout Dark.Treeview {Treeview.treearea -sticky nswe};");
+
+    /* scrollbar gelap */
+    ps_tambah(&p, "ttk::style configure Dark.Vertical.TScrollbar -background %s "
+                  "-troughcolor %s -bordercolor %s -arrowcolor %s -width 12 "
+                  "-borderwidth 0 -arrowsize 12;", WARNA_PANEL2, WARNA_BG, WARNA_BG, WARNA_REDUP);
+    ps_tambah(&p, "ttk::style map Dark.Vertical.TScrollbar -background "
+                  "[list active #3a3a3a pressed #444444];");
+
+    /* sidebar */
+    ps_tambah(&p, "ttk::style configure Sisi.TFrame -background %s;", WARNA_PANEL);
+    ps_tambah(&p, "ttk::style configure Sisi.TLabel -background %s -foreground %s -font %s;",
+              WARNA_PANEL, WARNA_TEKS, FONT_TAB);
+    ps_tambah(&p, "ttk::style configure SisiAktif.TLabel -background %s -foreground %s -font %s;",
+              WARNA_PANEL2, WARNA_TEKS, FONT_TAB);
+    ps_jalan(i, &p);
 }
 
-static int cmd_bahasa(ClientData cd, Tcl_Interp *i, int argc, const char *argv[])
-{
-    struct pk_ui *ui = cd;
-    if (argc < 2)
-        return TCL_ERROR;
-    ui->app.bahasa = atoi(argv[1]) ? 1 : 0;
-    /* ganti judul kolom tanpa restart */
-    int n = ui->app.bahasa;
-    char skrip[1024];
-    snprintf(skrip, sizeof skrip,
-        ".atas.judul configure -text {%s};"
-        ".cari.l configure -text {%s};"
-        ".cari.c configure -text {%s};"
-        ".t heading #0 -text {%s}; .t heading pid -text {%s};"
-        ".t heading user -text {%s}; .t heading status -text {%s};"
-        ".t heading cpu -text {%s}; .t heading mem -text {%s};"
-        ".t heading thread -text {%s};",
-        T_judul[n], T_cari[n], T_sistem[n],
-        T_kol_nama[n], T_kol_pid[n], T_kol_user[n], T_kol_status[n],
-        T_kol_cpu[n], T_kol_mem[n], T_kol_thread[n]);
-    tk_jalan(i, skrip, NULL, 0);
-    return TCL_OK;
-}
-
-/* ---------- isi tabel dengan data nyata ---------- */
-static void gambar(struct pk_ui *ui)
+static void bangun(struct pk_ui *ui)
 {
     Tcl_Interp *i = ui->interp;
+    int n = 0;                        /* bahasa awal Indonesia */
+
+    struct penyusun p;
+    ps_awal(&p);
+
+    ps_tambah(&p, "wm title . {KabaTask-C};");
+    ps_tambah(&p, "wm geometry . 1060x680;");
+    ps_tambah(&p, "wm minsize . 820 520;");
+    ps_tambah(&p, ". configure -background %s;", WARNA_BG);
+
+    /* ---------- bilah atas ---------- */
+    ps_tambah(&p, "ttk::frame .atas -style TFrame;");
+    ps_tambah(&p, "ttk::label .atas.judul -text {KabaTask-C} -font {{DejaVu Sans} 12};");
+    ps_tambah(&p, "pack .atas.judul -side left -padx {14 0} -pady 10;");
+    ps_tambah(&p, "ttk::button .atas.en -text {EN} -width 3 -command {kabatask_setbhs 1};");
+    ps_tambah(&p, "ttk::button .atas.id -text {ID} -width 3 -command {kabatask_setbhs 0};");
+    ps_tambah(&p, "pack .atas.en -side right -padx {0 14};");
+    ps_tambah(&p, "pack .atas.id -side right -padx {0 4};");
+    ps_tambah(&p, "ttk::button .atas.jeda -text {%s} -command {kabatask_pause};",
+              T_jeda[n]);
+    ps_tambah(&p, "pack .atas.jeda -side right -padx {0 16};");
+    ps_tambah(&p, "pack .atas -fill x -side top;");
+
+    /* garis pemisah */
+    ps_tambah(&p, "frame .garis -background %s -height 1 -borderwidth 0 "
+                  "-highlightthickness 0;", WARNA_GARIS);
+    ps_tambah(&p, "pack .garis -fill x -side top;");
+
+    /* ---------- bilah status (dipasang lebih dulu: pack memberi ruang
+       sesuai urutan, kalau dipasang terakhir ia terpotong) ---------- */
+    ps_tambah(&p, "ttk::frame .status -style TFrame;");
+    ps_tambah(&p, "ttk::label .status.kiri -text {} -style Dim.TLabel;");
+    ps_tambah(&p, "pack .status.kiri -side left -padx 14 -pady 6;");
+    ps_tambah(&p, "ttk::label .status.kanan -text {} -style Dim.TLabel;");
+    ps_tambah(&p, "pack .status.kanan -side right -padx 14 -pady 6;");
+    ps_tambah(&p, "pack .status -fill x -side bottom;");
+
+    /* ---------- batang isi: sidebar + halaman ---------- */
+    ps_tambah(&p, "ttk::frame .batang -style TFrame;");
+    ps_tambah(&p, "pack .batang -fill both -expand 1 -side top;");
+
+    ps_tambah(&p, "ttk::frame .batang.sisi -style Sisi.TFrame;");
+    ps_tambah(&p, "pack .batang.sisi -side left -fill y;");
+    ps_tambah(&p, "ttk::frame .batang.sisi.dalam -style Sisi.TFrame;");
+    ps_tambah(&p, "pack .batang.sisi.dalam -fill x -padx 8 -pady 10;");
+
+    /* butir sidebar: nama, perintah */
+    static const char *butir[] = {"proses", "kinerja", "tentang"};
+    for (int k = 0; k < 3; k++) {
+        const char *teks = k == 0 ? T_judul[n] : (k == 1 ? T_kinerja[n] : T_tentang[n]);
+        ps_tambah(&p, "ttk::label .batang.sisi.dalam.%s -text {%s} -style Sisi.TLabel "
+                      "-anchor w -padding {10 7} -width 13;", butir[k], teks);
+        ps_tambah(&p, "pack .batang.sisi.dalam.%s -fill x -pady 1;", butir[k]);
+        ps_tambah(&p, "bind .batang.sisi.dalam.%s <Button-1> {kabatask_halaman %d};",
+                  butir[k], k);
+    }
+
+    /* area halaman */
+    ps_tambah(&p, "ttk::frame .batang.isi -style TFrame;");
+    ps_tambah(&p, "pack .batang.isi -side left -fill both -expand 1;");
+
+    /* ---------- isi halaman: semua di-place, hanya satu yang tampil ---------- */
+    ps_tambah(&p, "ttk::frame .batang.isi.tumpuk;");
+    ps_tambah(&p, "pack .batang.isi.tumpuk -fill both -expand 1;");
+    /* semua halaman menempati sel 0,0; hanya satu yang di-gridkan */
+    ps_tambah(&p, "grid rowconfigure .batang.isi.tumpuk 0 -weight 1;");
+    ps_tambah(&p, "grid columnconfigure .batang.isi.tumpuk 0 -weight 1;");
+
+    /* ---------- HALAMAN 1: PROSES ---------- */
+    ps_tambah(&p, "ttk::frame .batang.isi.tumpuk.proses;");
+    ps_tambah(&p, "grid .batang.isi.tumpuk.proses -in .batang.isi.tumpuk -row 0 -column 0 -sticky nsew;");
+
+    /* kartu ringkasan */
+    ps_tambah(&p, "ttk::frame .batang.isi.tumpuk.proses.kartu -style TFrame;");
+    ps_tambah(&p, "pack .batang.isi.tumpuk.proses.kartu -fill x -padx 14 -pady {12 6};");
+    static const char *nama_kartu[] = {"cpu", "mem", "disk", "net"};
+    static const char *judul_kartu[] = {"CPU", "Memori", "Disk", "Jaringan"};
+    for (int k = 0; k < 4; k++) {
+        const char *judul = k == 0 ? T_kartu_cpu[n] : k == 1 ? T_kartu_mem[n]
+                            : k == 2 ? T_kartu_disk[n] : T_kartu_net[n];
+        (void)judul_kartu;
+        ps_tambah(&p, "ttk::frame .batang.isi.tumpuk.proses.kartu.%s -style Kartu.TFrame;", nama_kartu[k]);
+        ps_tambah(&p, "pack .batang.isi.tumpuk.proses.kartu.%s -side left -fill x -expand 1 -padx {0 8};",
+                  nama_kartu[k]);
+        ps_tambah(&p, "ttk::label .batang.isi.tumpuk.proses.kartu.%s.j -text {%s} -style KartuJudul.TLabel "
+                      "-anchor w;", nama_kartu[k], judul);
+        ps_tambah(&p, "pack .batang.isi.tumpuk.proses.kartu.%s.j -anchor w -padx 10 -pady {7 0};", nama_kartu[k]);
+        ps_tambah(&p, "ttk::label .batang.isi.tumpuk.proses.kartu.%s.a -text {—} -style KartuAngka.TLabel "
+                      "-anchor w;", nama_kartu[k]);
+        ps_tambah(&p, "pack .batang.isi.tumpuk.proses.kartu.%s.a -anchor w -padx 10 -pady {0 8};", nama_kartu[k]);
+    }
+    /* kartu keempat tidak perlu jarak kanan */
+    ps_tambah(&p, "pack configure .batang.isi.tumpuk.proses.kartu.net -padx 0;");
+
+    /* baris cari + sakelar */
+    ps_tambah(&p, "ttk::frame .batang.isi.tumpuk.proses.cari -style TFrame;");
+    ps_tambah(&p, "pack .batang.isi.tumpuk.proses.cari -fill x -padx 14 -pady {2 6};");
+    ps_tambah(&p, "ttk::entry .batang.isi.tumpuk.proses.cari.e -width 32;");
+    ps_tambah(&p, "ttk::label .batang.isi.tumpuk.proses.cari.eh -text {%s} -style Dim.TLabel;", T_cari[n]);
+    ps_tambah(&p, "place .batang.isi.tumpuk.proses.cari.eh -in .batang.isi.tumpuk.proses.cari.e -x 6 -rely 0.5 -anchor w;");
+    ps_tambah(&p, "bind .batang.isi.tumpuk.proses.cari.e <FocusIn>  {.batang.isi.tumpuk.proses.cari.eh configure -text {}};");
+    ps_tambah(&p, "bind .batang.isi.tumpuk.proses.cari.e <FocusOut> {if {$::cari eq {}} "
+                  "{.batang.isi.tumpuk.proses.cari.eh configure -text {%s}}};", T_cari[n]);
+    ps_tambah(&p, "pack .batang.isi.tumpuk.proses.cari.e -side left -ipady 3;");
+    ps_tambah(&p, "ttk::checkbutton .batang.isi.tumpuk.proses.cari.c -text {%s} -variable ::tampil_sistem "
+                  "-command {kabatask_sistem};", T_sistem[n]);
+    ps_tambah(&p, "pack .batang.isi.tumpuk.proses.cari.c -side right;");
+
+    /* tabel */
+    ps_tambah(&p, "ttk::frame .batang.isi.tumpuk.proses.bingkai -style TFrame;");
+    ps_tambah(&p, "pack .batang.isi.tumpuk.proses.bingkai -fill both -expand 1 -padx {14 0} -pady {0 8};");
+    ps_tambah(&p, "ttk::scrollbar .batang.isi.tumpuk.proses.bingkai.sb -style Dark.Vertical.TScrollbar -orient vertical -command {.batang.isi.tumpuk.proses.bingkai.t yview};");
+    ps_tambah(&p, "ttk::treeview .batang.isi.tumpuk.proses.bingkai.t -style Dark.Treeview "
+                  "-columns {pid user status cpu mem thread} -show {tree headings} "
+                  "-yscrollcommand {.batang.isi.tumpuk.proses.bingkai.sb set} -selectmode browse "
+                  "-height 18;");
+    ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t heading #0 -text {%s} -anchor w;", T_kol_nama[n]);
+    ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t heading pid -text {};");
+    ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t heading user -text {};");
+    ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t heading status -text {%s} -anchor w;", T_kol_status[n]);
+    ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t heading cpu -text {%s} -anchor e;", T_kol_cpu[n]);
+    ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t heading mem -text {%s} -anchor e;", T_kol_mem[n]);
+    ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t heading thread -text {%s} -anchor e;", T_kol_thread[n]);
+    ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t column #0 -width 240 -stretch 1;");
+    ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t column pid -width 0 -minwidth 0 -stretch 0;");
+    ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t column user -width 0 -minwidth 0 -stretch 0;");
+    ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t column status -width 100 -anchor w -stretch 0;");
+    ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t column cpu -width 60 -anchor e -stretch 0;");
+    ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t column mem -width 90 -anchor e -stretch 0;");
+    ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t column thread -width 96 -anchor e -stretch 0;");
+    ps_tambah(&p, "pack .batang.isi.tumpuk.proses.bingkai.sb -side right -fill y;");
+    ps_tambah(&p, "pack .batang.isi.tumpuk.proses.bingkai.t -side left -fill both -expand 1;");
+
+    /* ---------- HALAMAN 2: KINERJA ---------- */
+    ps_tambah(&p, "ttk::frame .batang.isi.tumpuk.kinerja;");
+    ps_tambah(&p, "grid .batang.isi.tumpuk.kinerja -in .batang.isi.tumpuk -row 0 -column 0 -sticky nsew;");
+    ps_tambah(&p, "ttk::label .batang.isi.tumpuk.kinerja.j -text {%s} -font {{DejaVu Sans} 12} -anchor w;",
+              T_kinerja[n]);
+    ps_tambah(&p, "pack .batang.isi.tumpuk.kinerja.j -anchor w -padx 14 -pady {12 6};");
+
+    static const char *grafik[] = {"gcpu", "gmem"};
+    for (int k = 0; k < 2; k++) {
+        ps_tambah(&p, "ttk::frame .batang.isi.tumpuk.kinerja.%s -style Kartu.TFrame;", grafik[k]);
+        ps_tambah(&p, "pack .batang.isi.tumpuk.kinerja.%s -fill x -padx 14 -pady {0 10};", grafik[k]);
+        ps_tambah(&p, "ttk::label .batang.isi.tumpuk.kinerja.%s.j -text {%s} -style KartuJudul.TLabel "
+                      "-anchor w;", grafik[k], k == 0 ? T_kartu_cpu[n] : T_kartu_mem[n]);
+        ps_tambah(&p, "pack .batang.isi.tumpuk.kinerja.%s.j -anchor w -padx 10 -pady {8 2};", grafik[k]);
+        ps_tambah(&p, "canvas .batang.isi.tumpuk.kinerja.%s.c -height 110 -background %s "
+                      "-highlightthickness 0;", grafik[k], WARNA_PANEL);
+        ps_tambah(&p, "pack .batang.isi.tumpuk.kinerja.%s.c -fill x -padx 10 -pady {0 10};", grafik[k]);
+    }
+    ps_tambah(&p, "ttk::label .batang.isi.tumpuk.kinerja.info -text {} -style Dim.TLabel -anchor w "
+                  "-justify left;");
+    ps_tambah(&p, "pack .batang.isi.tumpuk.kinerja.info -anchor w -padx 16 -pady {0 10};");
+
+    /* ---------- HALAMAN 3: TENTANG ---------- */
+    ps_tambah(&p, "ttk::frame .batang.isi.tumpuk.tentang;");
+    ps_tambah(&p, "grid .batang.isi.tumpuk.tentang -in .batang.isi.tumpuk -row 0 -column 0 -sticky nsew;");
+    ps_tambah(&p, "ttk::label .batang.isi.tumpuk.tentang.nama -text {KabaTask-C} -font {{DejaVu Sans} 26} "
+                  "-anchor w;");
+    ps_tambah(&p, "pack .batang.isi.tumpuk.tentang.nama -anchor w -padx 20 -pady {20 0};");
+    ps_tambah(&p, "ttk::label .batang.isi.tumpuk.tentang.versi -text {} -style Dim.TLabel -anchor w;");
+    ps_tambah(&p, "pack .batang.isi.tumpuk.tentang.versi -anchor w -padx 20 -pady {2 12};");
+    ps_tambah(&p, "ttk::label .batang.isi.tumpuk.tentang.kredit -text {%s} -anchor w;", T_kredit[n]);
+    ps_tambah(&p, "pack .batang.isi.tumpuk.tentang.kredit -anchor w -padx 20;");
+    ps_tambah(&p, "ttk::label .batang.isi.tumpuk.tentang.ai -text {%s} -anchor w;", T_ai[n]);
+    ps_tambah(&p, "pack .batang.isi.tumpuk.tentang.ai -anchor w -padx 20 -pady {2 0};");
+    ps_tambah(&p, "ttk::label .batang.isi.tumpuk.tentang.lisensi -text {%s} -style Dim.TLabel -anchor w;",
+              T_lisensi[n]);
+    ps_tambah(&p, "pack .batang.isi.tumpuk.tentang.lisensi -anchor w -padx 20 -pady {2 14};");
+    ps_tambah(&p, "ttk::label .batang.isi.tumpuk.tentang.donasi -text {%s} -style Dim.TLabel -anchor w;",
+              T_donasi[n]);
+    ps_tambah(&p, "pack .batang.isi.tumpuk.tentang.donasi -anchor w -padx 20 -pady {0 4};");
+    ps_tambah(&p, "ttk::frame .batang.isi.tumpuk.tentang.tautan -style TFrame;");
+    ps_tambah(&p, "pack .batang.isi.tumpuk.tentang.tautan -anchor w -padx 20;");
+    /* tautan dibuat sebagai label yang bisa diklik, tanpa dependensi tambahan */
+    static const char *tautan_nama[] = {"saweria", "kofi"};
+    static const char *tautan_url[] = {"https://saweria.co/kabako",
+                                       "https://ko-fi.com/katonbagaskoro"};
+    static const char *tautan_teks[] = {"Saweria", "Ko-fi"};
+    for (int k = 0; k < 2; k++) {
+        ps_tambah(&p, "ttk::label .batang.isi.tumpuk.tentang.tautan.%s -text {%s} -font {{DejaVu Sans} 10} "
+                      "-foreground %s -style TLabel -cursor hand2;",
+                  tautan_nama[k], tautan_teks[k], WARNA_AKSEN);
+        ps_tambah(&p, "pack .batang.isi.tumpuk.tentang.tautan.%s -side left -padx {0 18};", tautan_nama[k]);
+        ps_tambah(&p, "bind .batang.isi.tumpuk.tentang.tautan.%s <Button-1> {kabatask_buka %s};",
+                  tautan_nama[k], tautan_url[k]);
+    }
+    ps_tambah(&p, "ttk::label .batang.isi.tumpuk.tentang.tautan.info -text {} -style Dim.TLabel;");
+    ps_tambah(&p, "pack .batang.isi.tumpuk.tentang.tautan.info -side left;");
+
+    /* ---------- variabel & keadaaan awal ---------- */
+    ps_tambah(&p, "set ::tampil_sistem 1; set ::bhs 0; set ::cari {};");
+
+
+    tk_wajib(i, p.isi);
+    free(p.isi);
+
+    (void)i;
+}
+
+/* --- halaman ----------------------------------------------------------- */
+
+static void tampilkan_halaman(struct pk_ui *ui, int halaman, int gambar_ulang)
+{
+    ui->halaman = halaman;
+    struct penyusun p;
+    ps_awal(&p);
+
+    /* Hanya halaman aktif yang terkelola grid-nya. Halaman lain di-"grid remove"
+     * (bukan place forget — dulu itu ikut menghapus penempatan induknya).
+     * Dibungkus catch: satu galat Tcl membatalkan sisa skrip. */
+    static const char *nama_halaman[] = {"proses", "kinerja", "tentang"};
+    for (int k = 0; k < 3; k++) {
+        if (k == halaman)
+            ps_tambah(&p, "grid .batang.isi.tumpuk.%s -in .batang.isi.tumpuk "
+                          "-row 0 -column 0 -sticky nsew;", nama_halaman[k]);
+        else
+            ps_tambah(&p, "catch {grid remove .batang.isi.tumpuk.%s};", nama_halaman[k]);
+    }
+    ps_tambah(&p, "raise .batang.isi.tumpuk.%s;", nama_halaman[halaman]);
+
+    /* sorot butir sidebar yang aktif */
+    static const char *butir[] = {"proses", "kinerja", "tentang"};
+    for (int k = 0; k < 3; k++)
+        ps_tambah(&p, ".batang.sisi.dalam.%s configure -style %s;", butir[k],
+                  k == halaman ? "SisiAktif.TLabel" : "Sisi.TLabel");
+
+    ps_jalan(ui->interp, &p);
+    /* beri Tk kesempatan menghitung geometri sebelum grafik digambar */
+    tk_jalan(ui->interp, "update idletasks;", NULL, 0);
+    if (gambar_ulang && !ui->jeda) {
+        pk_detak(&ui->app);
+        gambar(ui);
+    }
+}
+
+static int cmd_halaman(ClientData cd, Tcl_Interp *i, int argc, const char *argv[])
+{
+    struct pk_ui *ui = cd;
+    (void)i;
+    if (argc < 2)
+        return TCL_ERROR;
+    int halaman = atoi(argv[1]);
+    if (halaman < 0 || halaman > 2)
+        return TCL_ERROR;
+    tampilkan_halaman(ui, halaman, 1);
+    return TCL_OK;
+}
+
+/* --- menggambar isi ---------------------------------------------------- */
+
+static void gambar_kartu(struct pk_ui *ui)
+{
+    struct pk_app *a = &ui->app;
+    struct penyusun p;
+    ps_awal(&p);
+
+    double mem_pakai = (double)(a->sys.mem_total_kb - a->sys.mem_avail_kb);
+    double mem_pct = a->sys.mem_total_kb > 0 ? mem_pakai / a->sys.mem_total_kb * 100.0 : 0.0;
+    double mem_gb = mem_pakai / 1048576.0;
+
+    ps_tambah(&p, ".batang.isi.tumpuk.proses.kartu.cpu.a configure -text {%.0f%%};", a->cpu_sistem);
+    ps_tambah(&p, ".batang.isi.tumpuk.proses.kartu.mem.a configure -text {%.1f GB (%.0f%%)};",
+              mem_gb, mem_pct);
+    ps_tambah(&p, ".batang.isi.tumpuk.proses.kartu.disk.a configure -text {%.2f MB/dtk};", a->disk_mb_s);
+    ps_tambah(&p, ".batang.isi.tumpuk.proses.kartu.net.a configure -text {%.1f kB/dtk};", a->net_kb_s);
+
+    /* bilah status */
+    ps_tambah(&p, ".status.kiri configure -text [format {%s} %d %d %.0f %.0f];",
+              T_ringkas[a->bahasa], a->nprocs, a->ngrup, a->cpu_sistem, mem_pct);
+    ps_tambah(&p, ".status.kanan configure -text \"CPU %dx · %.1f GB RAM\";",
+              a->sys.ncpu, a->sys.mem_total_kb / 1048576.0);
+
+    ps_jalan(ui->interp, &p);
+}
+
+/* Grafik garis sederhana pada canvas: riwayat 0..100 %. */
+static void gambar_grafik(struct pk_ui *ui, const char *kanvas,
+                          const double *nilai, int jumlah)
+{
+    struct penyusun p;
+    ps_awal(&p);
+    ps_tambah(&p, "%s delete semua;", kanvas);
+    ps_tambah(&p, "set w [winfo width %s]; set h [winfo height %s];", kanvas, kanvas);
+    /* garis bantu 25/50/75 % */
+    for (int k = 1; k < 4; k++)
+        ps_tambah(&p, "%s create line 0 [expr {$h*%d/4.0}] $w [expr {$h*%d/4.0}] "
+                      "-fill %s -width 1;", kanvas, k, k, WARNA_GARIS);
+    if (jumlah > 1) {
+        ps_tambah(&p, "%s create line", kanvas);
+        for (int k = 0; k < jumlah; k++) {
+            double x = (double)k / 59.0;
+            double y = nilai[k] / 100.0;
+            if (y > 1.0) y = 1.0;
+            if (y < 0.0) y = 0.0;
+            ps_tambah(&p, " [expr {$w*%.4f}] [expr {$h*(1.0-%.4f)}]", x, y);
+        }
+        ps_tambah(&p, " -fill %s -width 2 -smooth bezier;", WARNA_AKSEN);
+    }
+    ps_jalan(ui->interp, &p);
+}
+
+static void gambar_kinerja(struct pk_ui *ui)
+{
     struct pk_app *a = &ui->app;
 
-    /* Semua baris disusun lalu dieksekusi dalam SATU Tcl_Eval. Kalau tiap baris
-     * memakai Tcl_Eval sendiri-sendiri, isi tabel hilang di antara pemanggilan. */
-    size_t kapasitas = 4096;
-    char *skrip = malloc(kapasitas);
-    if (!skrip)
+    /* simpan riwayat */
+    double mem_pct = a->sys.mem_total_kb > 0
+                         ? (double)(a->sys.mem_total_kb - a->sys.mem_avail_kb) /
+                               (double)a->sys.mem_total_kb * 100.0
+                         : 0.0;
+    if (ui->nriwayat < 60) {
+        ui->riwayat_cpu[ui->nriwayat] = a->cpu_sistem;
+        ui->riwayat_mem[ui->nriwayat] = mem_pct;
+        ui->nriwayat++;
+    } else {
+        memmove(ui->riwayat_cpu, ui->riwayat_cpu + 1, sizeof(double) * 59);
+        memmove(ui->riwayat_mem, ui->riwayat_mem + 1, sizeof(double) * 59);
+        ui->riwayat_cpu[59] = a->cpu_sistem;
+        ui->riwayat_mem[59] = mem_pct;
+    }
+
+    gambar_grafik(ui, ".batang.isi.tumpuk.kinerja.gcpu.c", ui->riwayat_cpu, ui->nriwayat);
+    gambar_grafik(ui, ".batang.isi.tumpuk.kinerja.gmem.c", ui->riwayat_mem, ui->nriwayat);
+
+    struct penyusun p;
+    ps_awal(&p);
+    ps_tambah(&p, ".batang.isi.tumpuk.kinerja.info configure -text "
+                  "{CPU %.0f%% (%d thread) · Memori %.1f / %.1f GB (%.0f%%) · "
+                  "Disk %.2f MB/dtk · Jaringan %.1f kB/dtk · %d proses, %d grup};",
+              a->cpu_sistem, a->sys.ncpu,
+              (a->sys.mem_total_kb - a->sys.mem_avail_kb) / 1048576.0,
+              a->sys.mem_total_kb / 1048576.0, mem_pct,
+              a->disk_mb_s, a->net_kb_s, a->nprocs, a->ngrup);
+    ps_jalan(ui->interp, &p);
+}
+
+static void gambar(struct pk_ui *ui)
+{
+    struct pk_app *a = &ui->app;
+
+    gambar_kartu(ui);
+    if (ui->halaman == 1)
+        gambar_kinerja(ui);
+    if (ui->halaman != 0)
         return;
-    size_t pos = 0;
 
-#define TAMBAH(...)                                                          \
-    do {                                                                     \
-        for (;;) {                                                           \
-            int perlu = snprintf(skrip + pos, kapasitas - pos, __VA_ARGS__);  \
-            if (perlu >= 0 && (size_t)perlu < kapasitas - pos) {              \
-                pos += (size_t)perlu;                                         \
-                break;                                                        \
-            }                                                                \
-            kapasitas = kapasitas * 2 + (size_t)(perlu > 0 ? perlu : 0);      \
-            char *tmp = realloc(skrip, kapasitas);                            \
-            if (!tmp) { free(skrip); return; }                                \
-            skrip = tmp;                                                      \
-        }                                                                     \
-    } while (0)
-
-    TAMBAH(".t delete [.t children {}];");
+    struct penyusun p;
+    ps_awal(&p);
+    ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t delete [.batang.isi.tumpuk.proses.bingkai.t children {}];");
 
     int baris = 0;
     for (int g = 0; g < a->ngrup && baris < 1000; g++) {
@@ -280,7 +605,6 @@ static void gambar(struct pk_ui *ui)
         if (!a->tampil_sistem && gr->kategori == PK_KAT_SISTEM)
             continue;
 
-        /* saring menurut kotak cari (tanpa peduli besar-kecil huruf) */
         if (a->cari[0]) {
             char kecil_nama[PK_NAME_MAX], kecil_cari[64];
             snprintf(kecil_nama, sizeof kecil_nama, "%s", gr->nama);
@@ -295,63 +619,30 @@ static void gambar(struct pk_ui *ui)
         tk_aman(gr->nama, nama_aman, sizeof nama_aman);
 
         if (gr->pertama >= 0 && gr->pertama < a->nprocs) {
-            /* satu proses: tampilkan seperti baris proses biasa */
-            struct pk_proc *p = &a->procs[gr->pertama];
+            struct pk_proc *pr = &a->procs[gr->pertama];
             char user_aman[64];
-            tk_aman(p->user, user_aman, sizeof user_aman);
-            TAMBAH(".t insert {} end -id {g%d} -text {%s} "
-                   "-values [list %d {%s} {%s} %.1f %.1fM %d];",
-                   g, nama_aman, (int)p->pid, user_aman,
-                   nama_status(p->state, a->bahasa),
-                   gr->cpu, gr->mem / 1048576.0, p->threads);
+            tk_aman(pr->user, user_aman, sizeof user_aman);
+            char teks_baris[PK_NAME_MAX * 2 + 24];
+            snprintf(teks_baris, sizeof teks_baris, "%s (%d)", nama_aman, (int)pr->pid);
+            ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t insert {} end -id {g%d} "
+                          "-text {%s} "
+                          "-values [list 0 {%s} {%s} %.1f %.1fM %d];",
+                      g, teks_baris, user_aman,
+                      nama_status(pr->state, a->bahasa),
+                      gr->cpu, gr->mem / 1048576.0, pr->threads);
         } else {
-            TAMBAH(".t insert {} end -id {g%d} -text {%s (%d)} "
-                   "-values [list {} {} {} %.1f %.1fM {}];",
-                   g, nama_aman, gr->jumlah, gr->cpu, gr->mem / 1048576.0);
+            ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t insert {} end -id {g%d} "
+                          "-text {%s (%d proses)} "
+                          "-values [list 0 {} {} %.1f %.1fM {}];",
+                      g, nama_aman, gr->jumlah, gr->cpu, gr->mem / 1048576.0);
         }
         baris++;
     }
 
-    /* bilah status */
-    double mem_pct = a->sys.mem_total_kb > 0
-                         ? (double)(a->sys.mem_total_kb - a->sys.mem_avail_kb)
-                               / (double)a->sys.mem_total_kb * 100.0
-                         : 0.0;
-    TAMBAH(".status.kiri configure -text [format {%s} %d %d %.0f %.0f];",
-           T_ringkas[a->bahasa], a->nprocs, a->ngrup, a->cpu_sistem, mem_pct);
-    TAMBAH(".status.kanan configure -text \"CPU %dx\" ;", a->sys.ncpu);
-
-#undef TAMBAH
-
-    char galat[512];
-    if (tk_jalan(i, skrip, galat, sizeof galat) != 0 && getenv("KABATASK_DEBUG"))
-        fprintf(stderr, "galat gambar: %s\n", galat);
-    free(skrip);
+    ps_jalan(ui->interp, &p);
 }
 
-/* ---------- API ---------- */
-void pk_ui_init(struct pk_ui **keluar, Tcl_Interp *interp)
-{
-    struct pk_ui *ui = calloc(1, sizeof *ui);
-    if (!ui) {
-        fprintf(stderr, "kehabisan memori\n");
-        exit(1);
-    }
-    ui->interp = interp;
-    ui->app.bahasa = 0;
-    ui->app.tampil_sistem = 1;
-    ui->indeks_terpilih = -1;
-
-    pasang_gaya(interp);
-    bangun(ui);
-
-    Tcl_CreateCommand(interp, "kabatask_pause", cmd_pause, ui, NULL);
-    Tcl_CreateCommand(interp, "kabatask_sistem", cmd_sistem, ui, NULL);
-    Tcl_CreateCommand(interp, "kabatask_setbhs", cmd_bahasa, ui, NULL);
-    Tcl_CreateCommand(interp, "kabatask_saring", cmd_saring, ui, NULL);
-
-    *keluar = ui;
-}
+/* --- detak ------------------------------------------------------------- */
 
 void pk_ui_detak(struct pk_ui *ui)
 {
@@ -364,6 +655,134 @@ void pk_ui_detak(struct pk_ui *ui)
 int pk_ui_jeda(const struct pk_ui *ui)
 {
     return ui ? ui->jeda : 0;
+}
+
+/* --- perintah yang dipanggil dari Tcl ---------------------------------- */
+
+static int cmd_pause(ClientData cd, Tcl_Interp *i, int argc, const char *argv[])
+{
+    struct pk_ui *ui = cd;
+    (void)argc; (void)argv;
+    ui->jeda = !ui->jeda;
+    char skrip[256];
+    snprintf(skrip, sizeof skrip,
+             ".atas.jeda configure -text {%s};",
+             ui->jeda ? T_lanjut[ui->app.bahasa] : T_jeda[ui->app.bahasa]);
+    tk_jalan(i, skrip, NULL, 0);
+    if (!ui->jeda)
+        gambar(ui);
+    return TCL_OK;
+}
+
+static int cmd_sistem(ClientData cd, Tcl_Interp *i, int argc, const char *argv[])
+{
+    struct pk_ui *ui = cd;
+    (void)i; (void)argc; (void)argv;
+    ui->app.tampil_sistem = !ui->app.tampil_sistem;
+    gambar(ui);
+    return TCL_OK;
+}
+
+static int cmd_saring(ClientData cd, Tcl_Interp *i, int argc, const char *argv[])
+{
+    struct pk_ui *ui = cd;
+    (void)argc; (void)argv;
+    const char *isi = Tcl_GetVar(i, "cari", TCL_GLOBAL_ONLY);
+    snprintf(ui->app.cari, sizeof ui->app.cari, "%s", isi ? isi : "");
+    gambar(ui);
+    return TCL_OK;
+}
+
+/* Buka tautan dengan xdg-open; tidak ada dependensi baru. */
+static int cmd_buka(ClientData cd, Tcl_Interp *i, int argc, const char *argv[])
+{
+    (void)cd; (void)i;
+    if (argc < 2)
+        return TCL_ERROR;
+    /* hanya izinkan alamat yang kita kenal, jangan sampai skrip menyuruh apa pun */
+    if (strncmp(argv[1], "https://", 8) != 0)
+        return TCL_ERROR;
+    char perintah[256];
+    snprintf(perintah, sizeof perintah, "xdg-open '%s' >/dev/null 2>&1 &", argv[1]);
+    if (system(perintah) != 0)
+        return TCL_OK;               /* gagal membuka bukan alasan mematikan app */
+    return TCL_OK;
+}
+
+static int cmd_bahasa(ClientData cd, Tcl_Interp *i, int argc, const char *argv[])
+{
+    struct pk_ui *ui = cd;
+    (void)i;
+    if (argc < 2)
+        return TCL_ERROR;
+    int n = atoi(argv[1]) ? 1 : 0;
+    ui->app.bahasa = n;
+
+    struct penyusun p;
+    ps_awal(&p);
+    ps_tambah(&p, ".atas.jeda configure -text {%s};",
+              ui->jeda ? T_lanjut[n] : T_jeda[n]);
+    ps_tambah(&p, ".batang.isi.tumpuk.proses.cari.c configure -text {%s};", T_sistem[n]);
+    ps_tambah(&p, ".batang.isi.tumpuk.proses.cari.eh configure -text {%s};", T_cari[n]);
+    ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t heading #0 -text {%s}; .batang.isi.tumpuk.proses.bingkai.t heading pid -text {%s};", T_kol_nama[n], T_kol_pid[n]);
+    ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t heading user -text {%s}; .batang.isi.tumpuk.proses.bingkai.t heading status -text {%s};",
+              T_kol_user[n], T_kol_status[n]);
+    ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t heading cpu -text {%s}; .batang.isi.tumpuk.proses.bingkai.t heading mem -text {%s};",
+              T_kol_cpu[n], T_kol_mem[n]);
+    ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t heading thread -text {%s};", T_kol_thread[n]);
+    ps_tambah(&p, ".batang.sisi.dalam.batang.isi.tumpuk.proses configure -text {%s};", T_judul[n]);
+    ps_tambah(&p, ".batang.sisi.dalam.batang.isi.tumpuk.kinerja configure -text {%s};", T_kinerja[n]);
+    ps_tambah(&p, ".batang.sisi.dalam.batang.isi.tumpuk.tentang configure -text {%s};", T_tentang[n]);
+    ps_tambah(&p, ".batang.isi.tumpuk.kinerja.j configure -text {%s};", T_kinerja[n]);
+    ps_tambah(&p, ".batang.isi.tumpuk.kinerja.gcpu.j configure -text {%s};", T_kartu_cpu[n]);
+    ps_tambah(&p, ".batang.isi.tumpuk.kinerja.gmem.j configure -text {%s};", T_kartu_mem[n]);
+    ps_tambah(&p, ".batang.isi.tumpuk.proses.kartu.cpu.j configure -text {%s};", T_kartu_cpu[n]);
+    ps_tambah(&p, ".batang.isi.tumpuk.proses.kartu.mem.j configure -text {%s};", T_kartu_mem[n]);
+    ps_tambah(&p, ".batang.isi.tumpuk.proses.kartu.disk.j configure -text {%s};", T_kartu_disk[n]);
+    ps_tambah(&p, ".batang.isi.tumpuk.proses.kartu.net.j configure -text {%s};", T_kartu_net[n]);
+    ps_tambah(&p, ".batang.isi.tumpuk.tentang.kredit configure -text {%s};", T_kredit[n]);
+    ps_tambah(&p, ".batang.isi.tumpuk.tentang.ai configure -text {%s};", T_ai[n]);
+    ps_tambah(&p, ".batang.isi.tumpuk.tentang.lisensi configure -text {%s};", T_lisensi[n]);
+    ps_tambah(&p, ".batang.isi.tumpuk.tentang.donasi configure -text {%s};", T_donasi[n]);
+    ps_jalan(ui->interp, &p);
+    gambar(ui);
+    return TCL_OK;
+}
+
+/* --- hidup & mati ------------------------------------------------------ */
+
+void pk_ui_init(struct pk_ui **keluar, Tcl_Interp *interp)
+{
+    struct pk_ui *ui = calloc(1, sizeof *ui);
+    if (!ui) {
+        fprintf(stderr, "kehabisan memori\n");
+        exit(1);
+    }
+    ui->interp = interp;
+    ui->app.bahasa = 0;
+    ui->app.tampil_sistem = 1;
+    ui->indeks_terpilih = -1;
+    ui->halaman = 0;
+
+    Tcl_CreateCommand(interp, "kabatask_pause", cmd_pause, ui, NULL);
+    Tcl_CreateCommand(interp, "kabatask_sistem", cmd_sistem, ui, NULL);
+    Tcl_CreateCommand(interp, "kabatask_setbhs", cmd_bahasa, ui, NULL);
+    Tcl_CreateCommand(interp, "kabatask_saring", cmd_saring, ui, NULL);
+    Tcl_CreateCommand(interp, "kabatask_halaman", cmd_halaman, ui, NULL);
+    Tcl_CreateCommand(interp, "kabatask_buka", cmd_buka, ui, NULL);
+
+    pasang_gaya(interp);
+    bangun(ui);
+    tampilkan_halaman(ui, 0, 0);
+    tk_wajib(interp, "bind .batang.isi.tumpuk.proses.cari.e <KeyRelease> {kabatask_saring};");
+
+    /* versi di halaman Tentang */
+    char skrip[256];
+    snprintf(skrip, sizeof skrip, ".batang.isi.tumpuk.tentang.versi configure -text {versi %s};",
+             PK_VERSI_TEKS);
+    tk_jalan(interp, skrip, NULL, 0);
+
+    *keluar = ui;
 }
 
 void pk_ui_bebas(struct pk_ui *ui)

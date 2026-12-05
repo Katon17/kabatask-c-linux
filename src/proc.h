@@ -45,6 +45,17 @@ struct pk_system {
     int ncpu;
 };
 
+/* --- lalu lintas disk & jaringan (untuk kartu ringkasan) --- */
+struct pk_iosys {
+    unsigned long long disk_sector_baca;    /* sektor 512 B dibaca */
+    unsigned long long disk_sector_tulis;   /* sektor 512 B ditulis */
+    unsigned long long net_rx;              /* bita diterima */
+    unsigned long long net_tx;              /* bita dikirim */
+};
+
+/* Baca /proc/diskstats dan /proc/net/dev. 0 kalau berhasil. */
+int pk_read_iosys(struct pk_iosys *out);
+
 /* Waktu mulai sistem (detik sejak boot), untuk uptime */
 double pk_uptime_sec(void);
 

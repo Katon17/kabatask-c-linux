@@ -57,6 +57,8 @@ struct pk_app {
 
     /* --- statistik diri sendiri --- */
     double cpu_sistem;                 /* % CPU seluruh mesin */
+    double disk_mb_s;                  /* MB/detik (baca+tulis) */
+    double net_kb_s;                   /* kB/detik (terima+kirim) */
     double cpu_diri;
     unsigned long long rss_diri;
 };

@@ -285,3 +285,86 @@ int pk_scan(struct pk_proc *arr, int max, struct pk_system *sys)
     qsort(arr, (size_t)n, sizeof arr[0], banding_cpu);
     return n;
 }
+
+/* --- lalu lintas disk & jaringan ---------------------------------------- */
+
+/* Nama perangkat yang tidak dihitung sebagai disk nyata:
+ * loop*, ram*, zram* (RAM), dan partisi (sdX1) supaya tidak dobel dengan disk
+ * induknya. Cukup untuk angka ringkasan; tidak perlu sempurna. */
+static int disk_dihitung(const char *nama, unsigned long long *sektor)
+{
+    if (!nama[0])
+        return 0;
+    if (strncmp(nama, "loop", 4) == 0 || strncmp(nama, "ram", 3) == 0 ||
+        strncmp(nama, "zram", 4) == 0 || strncmp(nama, "dm-", 3) == 0)
+        return 0;
+    /* partisi: huruf diikuti angka di ujung (sda1, nvme0n1p2) */
+    size_t n = strlen(nama);
+    if (n > 1 && nama[n - 1] >= '0' && nama[n - 1] <= '9') {
+        /* nvme0n1 = disk, nvme0n1p2 = partisi */
+        const char *p = strstr(nama, "p");
+        if (!(p && p[1] >= '0' && p[1] <= '9'))
+            return 0;
+    }
+    (void)sektor;
+    return 1;
+}
+
+int pk_read_iosys(struct pk_iosys *out)
+{
+    if (!out)
+        return -1;
+    memset(out, 0, sizeof *out);
+
+    FILE *f = fopen("/proc/diskstats", "r");
+    if (f) {
+        char baris[512];
+        while (fgets(baris, sizeof baris, f)) {
+            unsigned major, minor;
+            char nama[64];
+            unsigned long long jadi[11] = {0};
+            /* major minor nama ...  (nilai pertama = baca, ketiga = tulis) */
+            if (sscanf(baris,
+                       "%u %u %63s %llu %llu %llu %llu %llu %llu %llu",
+                       &major, &minor, nama, &jadi[0], &jadi[1], &jadi[2],
+                       &jadi[3], &jadi[4], &jadi[5], &jadi[6]) < 7)
+                continue;
+            if (!disk_dihitung(nama, NULL))
+                continue;
+            out->disk_sector_baca += jadi[0];
+            out->disk_sector_tulis += jadi[2];
+        }
+        fclose(f);
+    }
+
+    f = fopen("/proc/net/dev", "r");
+    if (f) {
+        char baris[512];
+        int baris_ke = 0;
+        while (fgets(baris, sizeof baris, f)) {
+            if (++baris_ke <= 2)
+                continue;               /* dua baris judul */
+            char *titik = strchr(baris, ':');
+            if (!titik)
+                continue;
+            char antarmuka[32];
+            size_t panjang = (size_t)(titik - baris);
+            while (panjang > 0 && baris[panjang - 1] == ' ')
+                panjang--;
+            size_t mulai = 0;
+            while (mulai < panjang && baris[mulai] == ' ')
+                mulai++;
+            snprintf(antarmuka, sizeof antarmuka, "%.*s",
+                     (int)(panjang - mulai), baris + mulai);
+            if (strcmp(antarmuka, "lo") == 0)
+                continue;               /* loopback bukan lalu lintas nyata */
+            unsigned long long rx = 0, tx = 0;
+            if (sscanf(titik + 1, "%llu %*s %*s %*s %*s %*s %*s %*s %llu", &rx, &tx) < 2)
+                continue;
+            out->net_rx += rx;
+            out->net_tx += tx;
+        }
+        fclose(f);
+    }
+    return 0;
+}

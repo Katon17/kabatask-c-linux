@@ -76,21 +76,28 @@ int main(void)
 
     printf("Uji antarmuka KabaTask-C\n");
 
-    int semua = angka(i, "llength [.t children {}]");
+    int semua = angka(i, "llength [.batang.isi.tumpuk.proses.bingkai.t children {}]");
     char catatan[128];
     snprintf(catatan, sizeof catatan, "%d baris", semua);
     periksa("tabel terisi setelah detak pertama", semua > 5, catatan);
 
     /* Data tiruan lama berisi p0..p199. Pastikan tidak ada lagi. */
-    snprintf(catatan, sizeof catatan, "%s", teks(i, "lindex [.t children {}] 0"));
+    snprintf(catatan, sizeof catatan, "%s", teks(i, "lindex [.batang.isi.tumpuk.proses.bingkai.t children {}] 0"));
     periksa("baris pertama punya id grup", strncmp(catatan, "g", 1) == 0, catatan);
 
-    const char *nama_pertama = teks(i, ".t item [lindex [.t children {}] 0] -text");
+    const char *nama_pertama = teks(i, ".batang.isi.tumpuk.proses.bingkai.t item [lindex [.batang.isi.tumpuk.proses.bingkai.t children {}] 0] -text");
     periksa("nama proses bukan data tiruan",
             nama_pertama[0] && strncmp(nama_pertama, "p1", 2) != 0, nama_pertama);
 
-    /* Kolom PID berisi angka sungguhan untuk baris satu proses. */
-    int pid = angka(i, ".t set [lindex [.t children {}] 0] pid");
+    /* PID tampil di ujung teks baris: "systemd (1)". */
+    int pid = 0;
+    {
+        const char *isi = teks(i, ".batang.isi.tumpuk.proses.bingkai.t item "
+                                  "[lindex [.batang.isi.tumpuk.proses.bingkai.t children {}] 0] -text");
+        const char *buka = strrchr(isi, '(');
+        if (buka)
+            pid = atoi(buka + 1);
+    }
     snprintf(catatan, sizeof catatan, "pid=%d", pid);
     periksa("kolom PID terisi", pid > 0, catatan);
 
@@ -107,42 +114,51 @@ int main(void)
             }
             fclose(f);
         }
+        char nama_saja[128];
+        snprintf(nama_saja, sizeof nama_saja, "%s", nama_pertama);
+        char *kurung = strrchr(nama_saja, '(');
+        if (kurung && kurung > nama_saja) {
+            char *ujung = kurung;
+            while (ujung > nama_saja && ujung[-1] == ' ')
+                ujung--;
+            *ujung = '\0';
+        }
         snprintf(catatan, sizeof catatan, "/proc/%d/comm = %s", pid, comm[0] ? comm : "(tidak ada)");
         periksa("PID itu ada di /proc dan namanya cocok",
-                comm[0] != '\0' && strcmp(comm, nama_pertama) == 0, catatan);
+                comm[0] != '\0' && strcmp(comm, nama_saja) == 0, catatan);
     }
 
-    const char *user = teks(i, ".t set [lindex [.t children {}] 0] user");
+    const char *user = teks(i, ".batang.isi.tumpuk.proses.bingkai.t set [lindex [.batang.isi.tumpuk.proses.bingkai.t children {}] 0] user");
     periksa("kolom pengguna terisi", user[0] != '\0', user);
 
-    const char *status = teks(i, ".t set [lindex [.t children {}] 0] status");
+    const char *status = teks(i, ".batang.isi.tumpuk.proses.bingkai.t set [lindex [.batang.isi.tumpuk.proses.bingkai.t children {}] 0] status");
     periksa("status terbaca (bukan huruf mentah)",
             strcmp(status, "S") != 0 && strcmp(status, "R") != 0, status);
 
     /* Kotak cari */
     Tcl_Eval(i, "set ::cari ssh; kabatask_saring");
-    int ssh = angka(i, "llength [.t children {}]");
+    int ssh = angka(i, "llength [.batang.isi.tumpuk.proses.bingkai.t children {}]");
     snprintf(catatan, sizeof catatan, "%d baris", ssh);
     periksa("cari 'ssh' menyaring", ssh > 0 && ssh < semua, catatan);
 
     Tcl_Eval(i, "set ::cari {}; kabatask_saring");
     periksa("cari dikosongkan memulihkan",
-            angka(i, "llength [.t children {}]") == semua, "");
+            angka(i, "llength [.batang.isi.tumpuk.proses.bingkai.t children {}]") == semua, "");
 
     /* Bahasa */
     Tcl_Eval(i, "kabatask_setbhs 1");
-    const char *judul_en = teks(i, ".t heading user -text");
+    const char *judul_en = teks(i, ".batang.isi.tumpuk.proses.bingkai.t heading user -text");
     Tcl_Eval(i, "kabatask_setbhs 0");
-    const char *judul_id = teks(i, ".t heading user -text");
+    const char *judul_id = teks(i, ".batang.isi.tumpuk.proses.bingkai.t heading user -text");
     snprintf(catatan, sizeof catatan, "%s / %s", judul_en, judul_id);
     periksa("judul kolom ikut bahasa",
             strcmp(judul_en, "User") == 0 && strcmp(judul_id, "Pengguna") == 0, catatan);
 
     /* Jeda */
-    int sebelum = angka(i, "llength [.t children {}]");
+    int sebelum = angka(i, "llength [.batang.isi.tumpuk.proses.bingkai.t children {}]");
     Tcl_Eval(i, "kabatask_pause");
     pk_ui_detak(ui);
-    int sesudah = angka(i, "llength [.t children {}]");
+    int sesudah = angka(i, "llength [.batang.isi.tumpuk.proses.bingkai.t children {}]");
     periksa("jeda menahan gambar ulang", sebelum == sesudah, "");
     Tcl_Eval(i, "kabatask_pause");
 
@@ -150,9 +166,36 @@ int main(void)
     struct timespec ts = {1, 0};
     nanosleep(&ts, NULL);
     pk_ui_detak(ui);
-    int ulang = angka(i, "llength [.t children {}]");
+    int ulang = angka(i, "llength [.batang.isi.tumpuk.proses.bingkai.t children {}]");
     snprintf(catatan, sizeof catatan, "%d baris", ulang);
     periksa("gambar ulang tidak menumpuk", ulang > 5 && ulang <= semua + 5, catatan);
+
+    /* Halaman: hanya satu yang boleh tampil */
+    Tcl_Eval(i, "kabatask_halaman 1");
+    Tcl_Eval(i, "update");
+    periksa("halaman Kinerja tampil, Proses tidak",
+            angka(i, "winfo ismapped .batang.isi.tumpuk.kinerja") == 1 &&
+                angka(i, "winfo ismapped .batang.isi.tumpuk.proses") == 0, "");
+    Tcl_Eval(i, "kabatask_halaman 2");
+    Tcl_Eval(i, "update");
+    periksa("halaman Tentang tampil",
+            angka(i, "winfo ismapped .batang.isi.tumpuk.tentang") == 1, "");
+    int kredit_ok = strstr(teks(i, ".batang.isi.tumpuk.tentang.kredit cget -text"),
+                           "Katon Bagaskoro") != NULL;
+    int ai_ok = strstr(teks(i, ".batang.isi.tumpuk.tentang.ai cget -text"), "19") != NULL;
+    int saweria_ok = strcmp(teks(i, ".batang.isi.tumpuk.tentang.tautan.saweria cget -text"),
+                            "Saweria") == 0;
+    int kofi_ok = strcmp(teks(i, ".batang.isi.tumpuk.tentang.tautan.kofi cget -text"),
+                         "Ko-fi") == 0;
+    snprintf(catatan, sizeof catatan, "kredit=%d ai19=%d saweria=%d kofi=%d",
+             kredit_ok, ai_ok, saweria_ok, kofi_ok);
+    periksa("Tentang memuat kredit + 19 AI + 2 tautan donasi",
+            kredit_ok && ai_ok && saweria_ok && kofi_ok, catatan);
+    Tcl_Eval(i, "kabatask_halaman 0");
+    Tcl_Eval(i, "update");
+    periksa("kembali ke Proses, tabel terisi lagi",
+            angka(i, "winfo ismapped .batang.isi.tumpuk.proses") == 1 &&
+                angka(i, "llength [.batang.isi.tumpuk.proses.bingkai.t children {}]") > 5, "");
 
     pk_ui_bebas(ui);
     Tcl_DeleteInterp(i);
