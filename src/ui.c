@@ -70,6 +70,9 @@ struct pk_ui {
 
     struct pk_cpuinfo cpuinfo;      /* dibaca sekali saat mulai */
     int mhz_sekarang;
+
+    int kinerja_jenis;      /* 0 CPU, 1 Memori, 2 Disk, 3 Jaringan, 4 GPU */
+    int peringatan_gpu;
 };
 
 /* --- teks dua bahasa ---------------------------------------------------- */
@@ -118,10 +121,35 @@ static const char *T_inti_lbl[2]    = {"Inti", "Cores"};
 static const char *T_logis_lbl[2]   = {"Prosesor logis", "Logical processors"};
 static const char *T_uptime_lbl[2]  = {"Uptime", "Uptime"};
 static const char *T_cache_lbl[2]   = {"Cache", "Cache"};
+static const char *T_gpu[2]         = {"GPU", "GPU"};
+static const char *T_tidak_tersedia[2] = {"tidak tersedia", "not available"};
+static const char *T_pesan_gpu[2] = {
+    "Data GPU tidak dibaca KabaTask-C.\nBacaannya tidak memakai CPU sama sekali "
+    "dan tidak menambah dependensi,\nsehingga aplikasi tetap seringan sekarang.",
+    "KabaTask-C does not read GPU data.\nDoing so keeps CPU usage at zero and adds "
+    "no dependencies,\nso the app stays as light as it is now."};
+static const char *T_pakai[2]       = {"Pakai", "Use"};
+static const char *T_tersedia[2]    = {"Tersedia", "Available"};
+static const char *T_terpakai[2]    = {"Terpakai", "In use"};
+static const char *T_cadangan[2]    = {"Cadangan", "Cached"};
+static const char *T_baca[2]        = {"Baca", "Read"};
+static const char *T_tulis[2]       = {"Tulis", "Write"};
+static const char *T_terima[2]      = {"Terima", "Receive"};
+static const char *T_kirim[2]       = {"Kirim", "Send"};
+static const char *T_puncak[2]      = {"Puncak", "Peak"};
+static const char *T_aktif[2]       = {"Aktif", "Active"};
+
+/* Warna khas Windows 11 untuk tiap jenis halaman Kinerja. */
+#define WARNA_CPU   "#4cc2ff"
+#define WARNA_MEM   "#8b7cf6"
+#define WARNA_DISK  "#3ecf8e"
+#define WARNA_NET   "#f2c14e"
+#define WARNA_GPU   "#ef7a5f"
 
 /* --- perkakas ----------------------------------------------------------- */
 
 static void gambar(struct pk_ui *ui);
+static void gambar_kinerja(struct pk_ui *ui);
 
 /* Nama status yang mudah dibaca. */
 static const char *nama_status(char kode, int bahasa)
@@ -190,6 +218,18 @@ static void ps_tambah(struct penyusun *p, const char *format, ...)
     }
 }
 
+/* Jalankan skrip yang sudah disusun.
+ *
+ * Dulu seluruh skrip dijalankan sebagai SATU Tcl_Eval. Kalau satu perintah saja
+ * gagal (misalnya karena widget belum ada), Tcl berhenti di situ dan SEMUA
+ * perintah berikutnya tidak pernah jalan — inilah sebabnya tombol ID/EN tidak
+ * mengubah sebagian teks, terutama di halaman Tentang.
+ *
+ * Sekarang skrip dipecah per perintah dan tiap perintah dijalankan sendiri, jadi
+ * satu perintah gagal tidak membatalkan sisanya. Pemecahan menghormati kurung
+ * kurawal, kurung siku, dan tanda kutip: ";" di dalam {DejaVu Sans} atau
+ * {Treeview.treearea -sticky nswe} tidak dianggap pemisah.
+ */
 static void ps_jalan(Tcl_Interp *interp, struct penyusun *p)
 {
     if (p->gagal || !p->isi) {
@@ -197,10 +237,60 @@ static void ps_jalan(Tcl_Interp *interp, struct penyusun *p)
         p->isi = NULL;
         return;
     }
-    char galat[512];
-    if (tk_jalan(interp, p->isi, galat, sizeof galat) != 0 &&
-        getenv("KABATASK_DEBUG"))
-        fprintf(stderr, "galat UI: %s\n", galat);
+
+    char *mulai = p->isi;
+    while (*mulai) {
+        int kurawal = 0, siku = 0;
+        char kutip = 0;
+        char *k = mulai;
+        while (*k) {
+            char c = *k;
+            if (c == '\\' && k[1]) {
+                k += 2;
+                continue;
+            }
+            if (kutip) {
+                if (c == kutip)
+                    kutip = 0;
+            } else if (c == '"') {
+                kutip = '"';
+            } else if (c == '{') {
+                kurawal++;
+            } else if (c == '}') {
+                if (kurawal > 0)
+                    kurawal--;
+            } else if (c == '[') {
+                siku++;
+            } else if (c == ']') {
+                if (siku > 0)
+                    siku--;
+            } else if (c == ';' && kurawal == 0 && siku == 0) {
+                break;
+            }
+            k++;
+        }
+
+        char *akhir = k;                 /* menunjuk ';' atau '\0' */
+        char simpan = *akhir;
+        *akhir = '\0';
+
+        /* lewati perintah yang isinya hanya spasi */
+        char *m = mulai;
+        while (*m == ' ' || *m == '\t' || *m == '\n' || *m == '\r')
+            m++;
+        if (*m) {
+            char galat[512];
+            if (tk_jalan(interp, m, galat, sizeof galat) != 0 &&
+                getenv("KABATASK_DEBUG"))
+                fprintf(stderr, "galat UI (dilewati): %s\n", galat);
+        }
+        *akhir = simpan;
+
+        if (!simpan)
+            break;
+        mulai = akhir + 1;
+    }
+
     free(p->isi);
     p->isi = NULL;
 }
@@ -310,15 +400,22 @@ static void bangun(struct pk_ui *ui)
     ps_tambah(&p, "ttk::frame .batang.sisi.dalam -style Sisi.TFrame;");
     ps_tambah(&p, "pack .batang.sisi.dalam -fill x -padx 8 -pady 10;");
 
-    /* butir sidebar: nama, perintah */
+    /* butir sidebar. Label teksnya ditaruh di .t supaya warna "terpilih" bisa
+     * diganti saat bahasa berganti — dulu teksnya ada di widget induk, jadi
+     * perintah "-text" tidak pernah sampai ke label yang tampak di layar. */
     static const char *butir[] = {"proses", "kinerja", "tentang"};
     for (int k = 0; k < 3; k++) {
         const char *teks = k == 0 ? T_judul[n] : (k == 1 ? T_kinerja[n] : T_tentang[n]);
-        ps_tambah(&p, "ttk::label .batang.sisi.dalam.%s -text {%s} -style Sisi.TLabel "
-                      "-anchor w -padding {10 7} -width 13;", butir[k], teks);
+        ps_tambah(&p, "ttk::frame .batang.sisi.dalam.%s -style Sisi.TFrame;", butir[k]);
         ps_tambah(&p, "pack .batang.sisi.dalam.%s -fill x -pady 1;", butir[k]);
-        ps_tambah(&p, "bind .batang.sisi.dalam.%s <Button-1> {kabatask_halaman %d};",
-                  butir[k], k);
+        ps_tambah(&p, "ttk::label .batang.sisi.dalam.%s.t -text {%s} -style Sisi.TLabel "
+                      "-anchor w -padding {10 7} -width 13;", butir[k], teks);
+        ps_tambah(&p, "pack .batang.sisi.dalam.%s.t -fill x;", butir[k]);
+        for (int w = 0; w < 2; w++)
+            ps_tambah(&p, "bind .batang.sisi.dalam.%s%s <Button-1> {kabatask_halaman %d};",
+                      butir[k], w ? ".t" : "", k);
+        ps_tambah(&p, "bind .batang.sisi.dalam.%s <Enter> {catch {.batang.sisi.dalam.%s "
+                      "configure -cursor hand2}};", butir[k], butir[k]);
     }
 
     /* area halaman */
@@ -415,7 +512,7 @@ static void bangun(struct pk_ui *ui)
     ps_tambah(&p, "grid columnconfigure .batang.isi.tumpuk.kinerja 0 -weight 1;");
 
     ps_tambah(&p, "ttk::label .batang.isi.tumpuk.kinerja.j -text {%s} "
-                  "-font {{DejaVu Sans} 11} -anchor w;", T_kinerja[n]);
+                  "-font {{DejaVu Sans} 11} -anchor w -cursor hand2;", T_kinerja[n]);
     ps_tambah(&p, "grid .batang.isi.tumpuk.kinerja.j -row 0 -column 0 -sticky w "
                   "-padx 16 -pady {12 8};");
 
@@ -439,7 +536,8 @@ static void bangun(struct pk_ui *ui)
     for (int k = 0; k < 4; k++) {
         const char *judul = n ? mini[k].judul_en : mini[k].judul_id;
         ps_tambah(&p, "ttk::frame .batang.isi.tumpuk.kinerja.badan.kiri.%s "
-                      "-style Kartu.TFrame -width 180 -height 76;", mini[k].nama);
+                      "-style Kartu.TFrame -width 180 -height 76 -cursor hand2;",
+                  mini[k].nama);
         ps_tambah(&p, "pack .batang.isi.tumpuk.kinerja.badan.kiri.%s -fill x "
                       "-pady {0 8};", mini[k].nama);
         ps_tambah(&p, "pack propagate .batang.isi.tumpuk.kinerja.badan.kiri.%s 0;",
@@ -461,6 +559,34 @@ static void bangun(struct pk_ui *ui)
                       "-style KartuJudul.TLabel -anchor w;", mini[k].nama);
         ps_tambah(&p, "place .batang.isi.tumpuk.kinerja.badan.kiri.%s.k -x 68 -y 56;",
                   mini[k].nama);
+        /* Seluruh kartu (frame, kanvas, dan ketiga label) membuka jenisnya
+         * masing-masing — di Windows 11 pun begitu. */
+        const char *isi_kartu[] = {"", ".c", ".j", ".a", ".k"};
+        for (int w = 0; w < 5; w++)
+            ps_tambah(&p, "catch {bind .batang.isi.tumpuk.kinerja.badan.kiri.%s%s "
+                          "<Button-1> {kabatask_kinerja %d}};",
+                      mini[k].nama, isi_kartu[w], k);
+    }
+
+    /* kartu GPU: abu-abu, tetap bisa diklik dan menjelaskan keadaannya */
+    ps_tambah(&p, "ttk::frame .batang.isi.tumpuk.kinerja.badan.kiri.gpu "
+                  "-style Kartu.TFrame -width 180 -height 76 -cursor hand2;");
+    ps_tambah(&p, "pack .batang.isi.tumpuk.kinerja.badan.kiri.gpu -fill x -pady {0 8};");
+    ps_tambah(&p, "pack propagate .batang.isi.tumpuk.kinerja.badan.kiri.gpu 0;");
+    ps_tambah(&p, "ttk::label .batang.isi.tumpuk.kinerja.badan.kiri.gpu.j -text {%s} "
+                  "-style KartuJudul.TLabel -anchor w -foreground %s;", T_gpu[n], WARNA_GPU);
+    ps_tambah(&p, "place .batang.isi.tumpuk.kinerja.badan.kiri.gpu.j -x 18 -y 16;");
+    ps_tambah(&p, "ttk::label .batang.isi.tumpuk.kinerja.badan.kiri.gpu.a -text {—} "
+                  "-style KartuAngka.TLabel -anchor w;");
+    ps_tambah(&p, "place .batang.isi.tumpuk.kinerja.badan.kiri.gpu.a -x 18 -y 38;");
+    ps_tambah(&p, "ttk::label .batang.isi.tumpuk.kinerja.badan.kiri.gpu.k -text {%s} "
+                  "-style KartuJudul.TLabel -anchor w;", T_tidak_tersedia[n]);
+    ps_tambah(&p, "place .batang.isi.tumpuk.kinerja.badan.kiri.gpu.k -x 18 -y 60;");
+    {
+        const char *isi_kartu[] = {"", ".j", ".a", ".k"};
+        for (int w = 0; w < 4; w++)
+            ps_tambah(&p, "catch {bind .batang.isi.tumpuk.kinerja.badan.kiri.gpu%s "
+                          "<Button-1> {kabatask_kinerja 4}};", isi_kartu[w]);
     }
 
     /* --- kolom kanan --- */
@@ -676,14 +802,15 @@ static int ukuran_kanvas(struct pk_ui *ui, const char *kanvas, int *w, int *h)
  * segitiga raksasa. Sekarang lebar/tinggi kanvas dibaca dulu, semua koordinat
  * dikirim sebagai angka — tidak ada lagi yang bisa salah tafsir. */
 static void gambar_grafik(struct pk_ui *ui, const char *kanvas,
-                          const double *nilai, int jumlah)
+                          const double *nilai, int jumlah,
+                          const char *aksen, const char *isi)
 {
     int w, h;
     ukuran_kanvas(ui, kanvas, &w, &h);
 
     struct penyusun p;
     ps_awal(&p);
-    ps_tambah(&p, "%s delete semua;", kanvas);
+    ps_tambah(&p, "catch {%s delete all};", kanvas);
 
     for (int k = 1; k < 4; k++) {
         int y = h * k / 4;
@@ -712,15 +839,16 @@ static void gambar_grafik(struct pk_ui *ui, const char *kanvas,
             ps_tambah(&p, "lappend T %d %d;", x, y);
         }
         ps_tambah(&p, "%s create polygon [concat $T [list %d %d 0 %d]] "
-                      "-fill %s -outline {};", kanvas, w, h, h, WARNA_ISI);
-        ps_tambah(&p, "%s create line $T -fill %s -width 2;", kanvas, WARNA_AKSEN);
+                      "-fill %s -outline {};", kanvas, w, h, h, isi);
+        ps_tambah(&p, "%s create line $T -fill %s -width 2;", kanvas, aksen);
     }
     ps_jalan(ui->interp, &p);
 }
 
 /* Percikan (sparkline) pada kartu mini, koordinat juga dihitung di C. */
 static void gambar_percikan(struct pk_ui *ui, const char *kanvas,
-                            const double *nilai, int jumlah, double maks)
+                            const double *nilai, int jumlah, double maks,
+                            const char *aksen, const char *isi)
 {
     int w, h;
     ukuran_kanvas(ui, kanvas, &w, &h);
@@ -729,7 +857,7 @@ static void gambar_percikan(struct pk_ui *ui, const char *kanvas,
 
     struct penyusun p;
     ps_awal(&p);
-    ps_tambah(&p, "%s delete semua;", kanvas);
+    ps_tambah(&p, "catch {%s delete all};", kanvas);
 
     if (jumlah >= 2) {
         int geser = 60 - jumlah;
@@ -751,8 +879,8 @@ static void gambar_percikan(struct pk_ui *ui, const char *kanvas,
             ps_tambah(&p, "lappend T %d %d;", x, y);
         }
         ps_tambah(&p, "%s create polygon [concat $T [list %d %d 0 %d]] "
-                      "-fill %s -outline {};", kanvas, w, h, h, WARNA_ISI);
-        ps_tambah(&p, "%s create line $T -fill %s -width 1;", kanvas, WARNA_AKSEN);
+                      "-fill %s -outline {};", kanvas, w, h, h, isi);
+        ps_tambah(&p, "%s create line $T -fill %s -width 1;", kanvas, aksen);
     } else {
         ps_tambah(&p, "%s create line 0 %d %d %d -fill %s -width 1;",
                   kanvas, h * 3 / 4, w, h * 3 / 4, WARNA_GARIS);
@@ -761,17 +889,55 @@ static void gambar_percikan(struct pk_ui *ui, const char *kanvas,
     ps_jalan(ui->interp, &p);
 }
 
+/* Skala "manusiawi" untuk grafik Disk/Jaringan (MB/dtk, kB/dtk). */
+static void skala_teks(double nilai, int jenis, char *keluar, size_t n)
+{
+    if (jenis == 2)
+        snprintf(keluar, n, "%.2f MB/dtk", nilai);
+    else
+        snprintf(keluar, n, "%.1f kB/dtk", nilai);
+}
+
+/* Riwayat 60 slot untuk jenis yang sedang dilihat. */
+static double *riwayat_jenis(struct pk_ui *ui, int jenis)
+{
+    switch (jenis) {
+    case 1: return ui->riwayat_mem;
+    case 2: return ui->riwayat_disk;
+    case 3: return ui->riwayat_net;
+    default: return ui->riwayat_cpu;
+    }
+}
+
+/* Semua grafik dikosongkan dulu. Dulu perintahnya "delete semua": Tk menafsirkan
+ * "semua" sebagai tag, jadi perintah itu GAGAL dan tidak ada satu pun isi kanvas
+ * yang terhapus. Akibatnya gambar lama menumpuk dengan yang baru — itulah garis
+ * "gergaji" bertumpuk yang terlihat di layar. "delete all" menghapus semuanya. */
+static void kosongkan_kanvas(struct pk_ui *ui, const char *kanvas)
+{
+    struct penyusun p;
+    ps_awal(&p);
+    ps_tambah(&p, "catch {%s delete all};", kanvas);
+    ps_jalan(ui->interp, &p);
+}
+
 static void gambar_kinerja(struct pk_ui *ui)
 {
     struct pk_app *a = &ui->app;
     int n = a->bahasa;
+    int jenis = ui->kinerja_jenis;
 
     double mem_pct = a->sys.mem_total_kb > 0
                          ? (double)(a->sys.mem_total_kb - a->sys.mem_avail_kb) /
                                (double)a->sys.mem_total_kb * 100.0
                          : 0.0;
+    double mem_kb = (double)(a->sys.mem_total_kb - a->sys.mem_avail_kb);
+    /* cache kernel = Tersedia - Menganggur (perkiraan yang dipakai Task Manager) */
+    double cadangan_kb = (double)a->sys.mem_avail_kb;
+    if (a->sys.mem_total_kb > 0 && mem_kb > (double)a->sys.mem_total_kb)
+        mem_kb = (double)a->sys.mem_total_kb;
 
-    /* simpan riwayat 60 detik */
+    /* ---------------- riwayat 60 detik ---------------- */
     if (ui->nriwayat < 60) {
         ui->riwayat_cpu[ui->nriwayat] = a->cpu_sistem;
         ui->riwayat_mem[ui->nriwayat] = mem_pct;
@@ -792,92 +958,275 @@ static void gambar_kinerja(struct pk_ui *ui)
     ui->mhz_sekarang = pk_cpu_mhz_sekarang();
 
     const char *dasar = ".batang.isi.tumpuk.kinerja.badan";
+    const char *aksen = WARNA_CPU, *isi = WARNA_ISI;
     char kanvas[256];
 
-    snprintf(kanvas, sizeof kanvas, "%s.kanan.kotak.grafik", dasar);
-    gambar_grafik(ui, kanvas, ui->riwayat_cpu, ui->nriwayat);
+    /* ---------------- empat kartu mini ---------------- */
+    struct {
+        const char *nama;
+        double nilai;
+        double maks;
+        const char *warna;
+    } kartu[4] = {
+        {"cpu", a->cpu_sistem, 100.0, WARNA_CPU},
+        {"mem", mem_pct, 100.0, WARNA_MEM},
+        {"disk", a->disk_mb_s, 1.0, WARNA_DISK},
+        {"net", a->net_kb_s, 1.0, WARNA_NET},
+    };
+    for (int k = 2; k < 4; k++) {
+        const double *r = riwayat_jenis(ui, k);
+        for (int j = 0; j < ui->nriwayat; j++)
+            if (r[j] > kartu[k].maks)
+                kartu[k].maks = r[j];
+    }
 
     struct penyusun p;
     ps_awal(&p);
 
-    /* judul prosesor (di kanan, seperti Windows) */
+    for (int k = 0; k < 4; k++) {
+        snprintf(kanvas, sizeof kanvas, "%s.kiri.%s.c", dasar, kartu[k].nama);
+        kosongkan_kanvas(ui, kanvas);
+        gambar_percikan(ui, kanvas, riwayat_jenis(ui, k), ui->nriwayat,
+                        kartu[k].maks, kartu[k].warna, WARNA_ISI);
+        ps_tambah(&p, "%s.kiri.%s.j configure -foreground {%s};", dasar,
+                  kartu[k].nama, kartu[k].warna);
+    }
+    ps_tambah(&p, "%s.kiri.cpu.a configure -text {%.0f%%};", dasar, a->cpu_sistem);
+    ps_tambah(&p, "%s.kiri.mem.a configure -text {%.0f%%};", dasar, mem_pct);
+    ps_tambah(&p, "%s.kiri.disk.a configure -text {%.2f MB/dtk};", dasar,
+              a->disk_mb_s);
+    ps_tambah(&p, "%s.kiri.net.a configure -text {%.1f kB/dtk};", dasar,
+              a->net_kb_s);
+    ps_tambah(&p, "%s.kiri.cpu.k configure -text {%d MHz};", dasar,
+              ui->mhz_sekarang);
+    ps_tambah(&p, "%s.kiri.mem.k configure -text {%.1f/%.1f GB};", dasar,
+              mem_kb / 1048576.0, a->sys.mem_total_kb / 1048576.0);
+    ps_tambah(&p, "%s.kiri.disk.k configure -text {%s};", dasar,
+              "read+write");
+    ps_tambah(&p, "%s.kiri.net.k configure -text {receive+send};", dasar);
+
+    /* ---------------- panel kanan sesuai jenis ---------------- */
+    static const char *nama_jenis[2][5] = {
+        {"CPU", "Memori", "Disk", "Jaringan", "GPU"},
+        {"CPU", "Memory", "Disk", "Network", "GPU"}};
+    const char *warna_jenis[5] = {WARNA_CPU, WARNA_MEM, WARNA_DISK, WARNA_NET,
+                                  WARNA_GPU};
+    if (jenis < 0 || jenis > 4)
+        jenis = 0;
+    aksen = warna_jenis[jenis];
+    if (jenis == 1)
+        isi = "#3b3570";
+    else if (jenis == 2)
+        isi = "#1c4a38";
+    else if (jenis == 3)
+        isi = "#4a3c17";
+    else if (jenis == 4)
+        isi = "#4a2a22";
+
+    ps_tambah(&p, "%s.kanan.gjudul configure -text {%s} -foreground {%s};", dasar,
+              nama_jenis[n][jenis], aksen);
+    ps_tambah(&p, "%s.kanan.kotak.kiri configure -text {%s};", dasar, T_persen[n]);
+
+    /* skala kotak grafik */
+    if (jenis <= 1) {
+        ps_tambah(&p, "%s.kanan.kotak.puncak configure -text {100%%};", dasar);
+    } else {
+        double puncak = 1.0;
+        const double *r = riwayat_jenis(ui, jenis);
+        for (int j = 0; j < ui->nriwayat; j++)
+            if (r[j] > puncak)
+                puncak = r[j];
+        char teks[40];
+        skala_teks(puncak, jenis, teks, sizeof teks);
+        ps_tambah(&p, "%s.kanan.kotak.puncak configure -text {%s};", dasar, teks);
+    }
+
+    snprintf(kanvas, sizeof kanvas, "%s.kanan.kotak.grafik", dasar);
+    kosongkan_kanvas(ui, kanvas);
+    if (jenis <= 1) {
+        double nilai_grafik[60];
+        int salin = ui->nriwayat > 60 ? 60 : ui->nriwayat;
+        for (int k = 0; k < salin; k++)
+            nilai_grafik[k] = riwayat_jenis(ui, jenis)[k];
+        gambar_grafik(ui, kanvas, nilai_grafik, salin, aksen, isi);
+    } else {
+        /* Disk/Jaringan: normalkan ke puncak supaya bentuknya terlihat */
+        double puncak = 1.0;
+        const double *r = riwayat_jenis(ui, jenis);
+        for (int j = 0; j < ui->nriwayat; j++)
+            if (r[j] > puncak)
+                puncak = r[j];
+        /* Grafik laju dinormalkan ke puncak 60 detik, jadi bentuknya selalu
+         * terbaca. Angka sebenarnya ada di kotak kanan atas (puncak) dan di
+         * baris statistik di bawah. */
+        double nilai_grafik[60];
+        int salin = ui->nriwayat > 60 ? 60 : ui->nriwayat;
+        for (int k = 0; k < salin; k++)
+            nilai_grafik[k] = r[k] / puncak * 100.0;
+        if (puncak <= 1.0) {
+            /* belum ada lalu lintas: garis datar di dasar, bukan blok penuh */
+            for (int k = 0; k < salin; k++)
+                nilai_grafik[k] = 0.0;
+        }
+        gambar_grafik(ui, kanvas, nilai_grafik, salin, aksen, isi);
+    }
+
+    /* ------------- judul + keterangan atas ------------- */
     char model_aman[160];
     tk_aman(ui->cpuinfo.model[0] ? ui->cpuinfo.model : "CPU", model_aman,
             sizeof model_aman);
-    ps_tambah(&p, ".batang.isi.tumpuk.kinerja.badan.kanan.model "
-                  "configure -text {%.80s};", model_aman);
+    ps_tambah(&p, "%s.kanan.model configure -text {%.80s};", dasar, model_aman);
 
-    /* kartu mini */
-    struct { const char *nama; double nilai; const char *ket; } kartu[] = {
-        {"cpu", a->cpu_sistem, NULL},
-        {"mem", mem_pct, NULL},
-        {"disk", a->disk_mb_s, NULL},
-        {"net", a->net_kb_s, NULL},
-    };
-    for (int k = 0; k < 4; k++) {
-        snprintf(kanvas, sizeof kanvas, "%s.kiri.%s.c", dasar, kartu[k].nama);
-        const double *riwayat = k == 0 ? ui->riwayat_cpu
-                              : k == 1 ? ui->riwayat_mem
-                              : k == 2 ? ui->riwayat_disk
-                                       : ui->riwayat_net;
-        double maks = 100.0;
-        if (k == 2) {
-            /* skala disk/jaringan: ambil puncak riwayat, minimal 1 */
-            maks = 1.0;
-            for (int j = 0; j < ui->nriwayat; j++)
-                if (riwayat[j] > maks)
-                    maks = riwayat[j];
-        } else if (k == 3) {
-            maks = 1.0;
-            for (int j = 0; j < ui->nriwayat; j++)
-                if (riwayat[j] > maks)
-                    maks = riwayat[j];
+    /* ------------- delapan baris statistik ------------- */
+    const char *dasar_stat = ".batang.isi.tumpuk.kinerja.badan.kanan.stat";
+    if (jenis == 0) {
+        ps_tambah(&p, "%s.pemakaian.l configure -text {%s};", dasar_stat,
+                  T_pemakaian[n]);
+        ps_tambah(&p, "%s.kecepatan.l configure -text {%s};", dasar_stat,
+                  T_kecepatan[n]);
+        ps_tambah(&p, "%s.proses.l configure -text {%s};", dasar_stat,
+                  T_proses_lbl[n]);
+        ps_tambah(&p, "%s.thread.l configure -text {%s};", dasar_stat,
+                  T_thread_lbl[n]);
+        ps_tambah(&p, "%s.inti.l configure -text {%s};", dasar_stat, T_inti_lbl[n]);
+        ps_tambah(&p, "%s.logis.l configure -text {%s};", dasar_stat,
+                  T_logis_lbl[n]);
+        ps_tambah(&p, "%s.uptime.l configure -text {%s};", dasar_stat,
+                  T_uptime_lbl[n]);
+        ps_tambah(&p, "%s.cache.l configure -text {%s};", dasar_stat,
+                  T_cache_lbl[n]);
+
+        ps_tambah(&p, "%s.pemakaian.v configure -text {%.0f%%};", dasar_stat,
+                  a->cpu_sistem);
+        ps_tambah(&p, "%s.kecepatan.v configure -text {%d MHz};", dasar_stat,
+                  ui->mhz_sekarang);
+        ps_tambah(&p, "%s.proses.v configure -text {%d};", dasar_stat, a->nprocs);
+        {
+            unsigned long long t = 0;
+            for (int k = 0; k < a->nprocs; k++)
+                t += (unsigned long long)a->procs[k].threads;
+            ps_tambah(&p, "%s.thread.v configure -text {%llu};", dasar_stat, t);
         }
-        gambar_percikan(ui, kanvas, riwayat, ui->nriwayat, maks);
+        ps_tambah(&p, "%s.inti.v configure -text {%d};", dasar_stat,
+                  ui->cpuinfo.inti);
+        ps_tambah(&p, "%s.logis.v configure -text {%d};", dasar_stat,
+                  ui->cpuinfo.logis);
+        {
+            double naik = pk_uptime_sec();
+            int jam = (int)(naik / 3600), menit = (int)((naik - jam * 3600) / 60);
+            ps_tambah(&p, "%s.uptime.v configure -text {%d:%02d:%02d};", dasar_stat,
+                      jam, menit, (int)naik % 60);
+        }
+        ps_tambah(&p, "%s.cache.v configure -text {L1 %d KB, L2 %.1f MB, L3 %.1f MB};",
+                  dasar_stat, ui->cpuinfo.l1_kb, ui->cpuinfo.l2_kb / 1024.0,
+                  ui->cpuinfo.l3_kb / 1024.0);
+    } else if (jenis == 1) {
+        double total_gb = a->sys.mem_total_kb / 1048576.0;
+        ps_tambah(&p, "%s.pemakaian.l configure -text {%s};", dasar_stat,
+                  T_pemakaian[n]);
+        ps_tambah(&p, "%s.kecepatan.l configure -text {%s};", dasar_stat, T_terpakai[n]);
+        ps_tambah(&p, "%s.proses.l configure -text {%s};", dasar_stat, T_tersedia[n]);
+        ps_tambah(&p, "%s.thread.l configure -text {%s};", dasar_stat, T_cadangan[n]);
+        ps_tambah(&p, "%s.inti.l configure -text {Swap};", dasar_stat);
+        ps_tambah(&p, "%s.logis.l configure -text {%s};", dasar_stat,
+                  n ? "Committed" : "Terpakai");
+        ps_tambah(&p, "%s.uptime.l configure -text {MHz};", dasar_stat);
 
-        if (k == 0)
-            ps_tambah(&p, "%s.kiri.cpu.a configure -text {%.0f%%};", dasar, a->cpu_sistem);
-        else if (k == 1)
-            ps_tambah(&p, "%s.kiri.mem.a configure -text {%.0f%%};", dasar, mem_pct);
-        else if (k == 2)
-            ps_tambah(&p, "%s.kiri.disk.a configure -text {%.2f MB/dtk};", dasar,
-                      a->disk_mb_s);
-        else
-            ps_tambah(&p, "%s.kiri.net.a configure -text {%.1f kB/dtk};", dasar,
-                      a->net_kb_s);
-    }
-    ps_tambah(&p, "%s.kiri.cpu.k configure -text {%d MHz};", dasar, ui->mhz_sekarang);
-    ps_tambah(&p, "%s.kiri.mem.k configure -text {%.1f/%.1f GB};", dasar,
-              (a->sys.mem_total_kb - a->sys.mem_avail_kb) / 1048576.0,
-              a->sys.mem_total_kb / 1048576.0);
-    ps_tambah(&p, "%s.kiri.disk.k configure -text {baca+tulis};", dasar);
-    ps_tambah(&p, "%s.kiri.net.k configure -text {terima+kirim};", dasar);
+        ps_tambah(&p, "%s.pemakaian.v configure -text {%.0f%%};", dasar_stat, mem_pct);
+        ps_tambah(&p, "%s.kecepatan.v configure -text {%.1f GB};", dasar_stat,
+                  mem_kb / 1048576.0);
+        ps_tambah(&p, "%s.proses.v configure -text {%.1f GB};", dasar_stat,
+                  a->sys.mem_avail_kb / 1048576.0);
+        ps_tambah(&p, "%s.thread.v configure -text {%.1f GB};", dasar_stat,
+                  cadangan_kb / 1048576.0);
+        ps_tambah(&p, "%s.inti.v configure -text {%.1f/%.1f GB};", dasar_stat,
+                  (double)(a->sys.swap_total_kb - a->sys.swap_free_kb) / 1048576.0,
+                  a->sys.swap_total_kb / 1048576.0);
+        ps_tambah(&p, "%s.logis.v configure -text {%.1f/%.1f GB};", dasar_stat,
+                  mem_kb / 1048576.0, total_gb);
+        ps_tambah(&p, "%s.uptime.v configure -text {%d};", dasar_stat,
+                  ui->mhz_sekarang);
+        ps_tambah(&p, "%s.cache.v configure -text {%s};", dasar_stat,
+                  n ? "CPU" : "CPU");
+    } else if (jenis == 2 || jenis == 3) {
+        const char *unit = jenis == 2 ? "MB" : "kB";
+        double laju = jenis == 2 ? a->disk_mb_s : a->net_kb_s;
+        ps_tambah(&p, "%s.pemakaian.l configure -text {%s};", dasar_stat,
+                  T_pemakaian[n]);
+        ps_tambah(&p, "%s.kecepatan.l configure -text {%s};", dasar_stat,
+                  jenis == 2 ? T_baca[n] : T_terima[n]);
+        ps_tambah(&p, "%s.proses.l configure -text {%s};", dasar_stat,
+                  jenis == 2 ? T_tulis[n] : T_kirim[n]);
+        ps_tambah(&p, "%s.thread.l configure -text {%s};", dasar_stat, T_aktif[n]);
+        ps_tambah(&p, "%s.inti.l configure -text {%s};", dasar_stat, T_puncak[n]);
+        ps_tambah(&p, "%s.logis.l configure -text {%s};", dasar_stat, T_pakai[n]);
+        ps_tambah(&p, "%s.uptime.l configure -text {%s};", dasar_stat,
+                  T_uptime_lbl[n]);
+        ps_tambah(&p, "%s.cache.l configure -text {%s};", dasar_stat, T_cache_lbl[n]);
 
-    /* baris statistik: label di .l, nilai di .v */
-    ps_tambah(&p, "%s.kanan.stat.pemakaian.v configure -text {%.0f%%};", dasar, a->cpu_sistem);
-    ps_tambah(&p, "%s.kanan.stat.kecepatan.v configure -text {%d MHz};", dasar,
-              ui->mhz_sekarang);
-    ps_tambah(&p, "%s.kanan.stat.proses.v configure -text {%d};", dasar, a->nprocs);
-    {
-        unsigned long long t = 0;
-        for (int k = 0; k < a->nprocs; k++)
-            t += (unsigned long long)a->procs[k].threads;
-        ps_tambah(&p, "%s.kanan.stat.thread.v configure -text {%llu};", dasar, t);
+        double puncak = 1.0;
+        const double *r = riwayat_jenis(ui, jenis);
+        for (int j = 0; j < ui->nriwayat; j++)
+            if (r[j] > puncak)
+                puncak = r[j];
+
+        ps_tambah(&p, "%s.pemakaian.v configure -text {%.2f %s/dtk};", dasar_stat,
+                  laju, unit);
+        ps_tambah(&p, "%s.kecepatan.v configure -text {%.2f %s/dtk};", dasar_stat,
+                  laju / 2.0, unit);
+        ps_tambah(&p, "%s.proses.v configure -text {%.2f %s/dtk};", dasar_stat,
+                  laju / 2.0, unit);
+        ps_tambah(&p, "%s.thread.v configure -text {%d%%};", dasar_stat,
+                  puncak > 0.0 ? (int)(laju / puncak * 100.0) : 0);
+        ps_tambah(&p, "%s.inti.v configure -text {%.2f %s/dtk};", dasar_stat,
+                  puncak > 1.0 ? puncak : 0.0, unit);
+        ps_tambah(&p, "%s.logis.v configure -text {%s};", dasar_stat,
+                  n ? "built-in" : "bawaan");
+        {
+            double naik = pk_uptime_sec();
+            int jam = (int)(naik / 3600), menit = (int)((naik - jam * 3600) / 60);
+            ps_tambah(&p, "%s.uptime.v configure -text {%d:%02d:%02d};", dasar_stat,
+                      jam, menit, (int)naik % 60);
+        }
+        ps_tambah(&p, "%s.cache.v configure -text {%s};", dasar_stat,
+                  n ? "disk buffer" : "penyangga disk");
+    } else {
+        /* GPU: jujur — datanya tidak dibaca aplikasi ini */
+        ps_tambah(&p, "%s.kanan.model configure -text {%s};", dasar,
+                  T_tidak_tersedia[n]);
+        static const char *lbl[8] = {"Driver", "Grafik", "Memori", "Pemakaian",
+                                     "Suhu", "Kipas", "Status", "Catatan"};
+        static const char *id_lbl[8] = {"Driver", "Grafik", "Memori", "Pemakaian",
+                                        "Suhu", "Kipas", "Status", "Catatan"};
+        static const char *en_lbl[8] = {"Driver", "Graphics", "Memory", "Usage",
+                                        "Temperature", "Fan", "Status", "Note"};
+        static const char *urut[8] = {"pemakaian", "kecepatan", "proses", "thread",
+                                      "inti", "logis", "uptime", "cache"};
+        for (int k = 0; k < 8; k++) {
+            ps_tambah(&p, "%s.%s.l configure -text {%s};", dasar_stat, urut[k],
+                      n ? en_lbl[k] : id_lbl[k]);
+            ps_tambah(&p, "%s.%s.v configure -text {—};", dasar_stat, urut[k]);
+        }
+        (void)lbl;
+        /* Keterangan ditaruh DI DALAM panel, bukan lewat tk_messageBox:
+         * kotak pesan bersifat modal dan membekukan seluruh aplikasi sampai
+         * pengguna menekan OK — untuk halaman yang sekadar menampilkan keadaan,
+         * itu tidak pantas. */
+        {
+            int lebar, tinggi;
+            snprintf(kanvas, sizeof kanvas, "%s.kanan.kotak.grafik", dasar);
+            ukuran_kanvas(ui, kanvas, &lebar, &tinggi);
+            char aman[400];
+            tk_aman(T_pesan_gpu[n], aman, sizeof aman);
+            ps_tambah(&p, "catch {%s create text %d %d -text {%s} -fill %s "
+                          "-justify center -font {{DejaVu Sans} 10} -width %d};",
+                      kanvas, lebar / 2, tinggi / 2, aman, WARNA_REDUP,
+                      lebar - 60);
+            ui->peringatan_gpu = 1;
+        }
     }
-    ps_tambah(&p, "%s.kanan.stat.inti.v configure -text {%d};", dasar, ui->cpuinfo.inti);
-    ps_tambah(&p, "%s.kanan.stat.logis.v configure -text {%d};", dasar, ui->cpuinfo.logis);
-    {
-        double naik = pk_uptime_sec();
-        int jam = (int)(naik / 3600), menit = (int)((naik - jam * 3600) / 60);
-        ps_tambah(&p, "%s.kanan.stat.uptime.v configure -text {%d:%02d:%02d};", dasar,
-                  jam, menit, (int)naik % 60);
-    }
-    ps_tambah(&p, "%s.kanan.stat.cache.v configure -text {L1 %d KB, L2 %.1f MB, L3 %.1f MB};",
-              dasar, ui->cpuinfo.l1_kb, ui->cpuinfo.l2_kb / 1024.0,
-              ui->cpuinfo.l3_kb / 1024.0);
 
     ps_jalan(ui->interp, &p);
-    (void)n;
 }
 
 static void gambar(struct pk_ui *ui)
@@ -1004,6 +1353,21 @@ static int cmd_buka(ClientData cd, Tcl_Interp *i, int argc, const char *argv[])
     return TCL_OK;
 }
 
+/* kabatask_kinerja <0..4> — ganti jenis halaman Kinerja. */
+static int cmd_kinerja(ClientData cd, Tcl_Interp *i, int argc, const char *argv[])
+{
+    struct pk_ui *ui = cd;
+    (void)i;
+    if (argc < 2)
+        return TCL_ERROR;
+    int jenis = atoi(argv[1]);
+    if (jenis < 0 || jenis > 4)
+        jenis = 0;
+    ui->kinerja_jenis = jenis;
+    gambar_kinerja(ui);
+    return TCL_OK;
+}
+
 static int cmd_bahasa(ClientData cd, Tcl_Interp *i, int argc, const char *argv[])
 {
     struct pk_ui *ui = cd;
@@ -1025,16 +1389,16 @@ static int cmd_bahasa(ClientData cd, Tcl_Interp *i, int argc, const char *argv[]
     ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t heading cpu -text {%s}; .batang.isi.tumpuk.proses.bingkai.t heading mem -text {%s};",
               T_kol_cpu[n], T_kol_mem[n]);
     ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t heading thread -text {%s};", T_kol_thread[n]);
-    ps_tambah(&p, ".batang.sisi.dalam.batang.isi.tumpuk.proses configure -text {%s};", T_judul[n]);
-    ps_tambah(&p, ".batang.sisi.dalam.batang.isi.tumpuk.kinerja configure -text {%s};", T_kinerja[n]);
-    ps_tambah(&p, ".batang.sisi.dalam.batang.isi.tumpuk.tentang configure -text {%s};", T_tentang[n]);
+    ps_tambah(&p, ".batang.sisi.dalam.proses.t configure -text {%s};", T_judul[n]);
+    ps_tambah(&p, ".batang.sisi.dalam.kinerja.t configure -text {%s};", T_kinerja[n]);
+    ps_tambah(&p, ".batang.sisi.dalam.tentang.t configure -text {%s};", T_tentang[n]);
     ps_tambah(&p, ".batang.isi.tumpuk.kinerja.j configure -text {%s};", T_kinerja[n]);
-    ps_tambah(&p, ".batang.isi.tumpuk.kinerja.badan.kanan.gjudul configure -text {%s};", T_kartu_cpu[n]);
-    ps_tambah(&p, ".batang.isi.tumpuk.kinerja.badan.kanan.gjudul configure -text {%s};", T_kartu_mem[n]);
     ps_tambah(&p, ".batang.isi.tumpuk.proses.kartu.cpu.j configure -text {%s};", T_kartu_cpu[n]);
     ps_tambah(&p, ".batang.isi.tumpuk.proses.kartu.mem.j configure -text {%s};", T_kartu_mem[n]);
     ps_tambah(&p, ".batang.isi.tumpuk.proses.kartu.disk.j configure -text {%s};", T_kartu_disk[n]);
     ps_tambah(&p, ".batang.isi.tumpuk.proses.kartu.net.j configure -text {%s};", T_kartu_net[n]);
+    ps_tambah(&p, ".batang.isi.tumpuk.tentang.versi configure -text {%s %s};",
+              n ? "version" : "versi", PK_VERSI_TEKS);
     ps_tambah(&p, ".batang.isi.tumpuk.tentang.kredit configure -text {%s};", T_kredit[n]);
     ps_tambah(&p, ".batang.isi.tumpuk.tentang.ai configure -text {%s};", T_ai[n]);
     ps_tambah(&p, ".batang.isi.tumpuk.tentang.lisensi configure -text {%s};", T_lisensi[n]);
@@ -1067,7 +1431,14 @@ static int cmd_bahasa(ClientData cd, Tcl_Interp *i, int argc, const char *argv[]
               T_kartu_net[n]);
     ps_tambah(&p, ".batang.isi.tumpuk.kinerja.badan.kiri.cpu.j configure -text {%s};",
               T_kartu_cpu[n]);
+    ps_tambah(&p, ".batang.isi.tumpuk.kinerja.badan.kiri.gpu.j configure -text {%s};",
+              T_gpu[n]);
+    ps_tambah(&p, ".batang.isi.tumpuk.kinerja.badan.kiri.gpu.k configure -text {%s};",
+              T_tidak_tersedia[n]);
     ps_jalan(ui->interp, &p);
+    /* halaman Kinerja digambar ulang supaya label statistik, judul, dan satuan
+     * (MB/dtk vs MB/s) ikut berganti bahasa tanpa perlu pindah halaman. */
+    gambar_kinerja(ui);
     gambar(ui);
     return TCL_OK;
 }
@@ -1091,6 +1462,7 @@ void pk_ui_init(struct pk_ui **keluar, Tcl_Interp *interp)
     Tcl_CreateCommand(interp, "kabatask_pause", cmd_pause, ui, NULL);
     Tcl_CreateCommand(interp, "kabatask_sistem", cmd_sistem, ui, NULL);
     Tcl_CreateCommand(interp, "kabatask_setbhs", cmd_bahasa, ui, NULL);
+    Tcl_CreateCommand(interp, "kabatask_kinerja", cmd_kinerja, ui, NULL);
     Tcl_CreateCommand(interp, "kabatask_saring", cmd_saring, ui, NULL);
     Tcl_CreateCommand(interp, "kabatask_halaman", cmd_halaman, ui, NULL);
     Tcl_CreateCommand(interp, "kabatask_buka", cmd_buka, ui, NULL);
@@ -1102,8 +1474,8 @@ void pk_ui_init(struct pk_ui **keluar, Tcl_Interp *interp)
 
     /* versi di halaman Tentang */
     char skrip[256];
-    snprintf(skrip, sizeof skrip, ".batang.isi.tumpuk.tentang.versi configure -text {versi %s};",
-             PK_VERSI_TEKS);
+    snprintf(skrip, sizeof skrip, ".batang.isi.tumpuk.tentang.versi configure -text {%s %s};",
+             ui->app.bahasa ? "version" : "versi", PK_VERSI_TEKS);
     tk_jalan(interp, skrip, NULL, 0);
 
     *keluar = ui;

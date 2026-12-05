@@ -220,6 +220,7 @@ Dibuat di Semarang oleh **Katon Bagaskoro**, dengan bantuan 19 model AI.
 
 | Versi | Isi |
 | ----- | --- |
+| `1.0.0-m11` | Grafik Kinerja tidak lagi menumpuk (perintah `delete semua` salah — Tk membacanya sebagai tag, jadi kanvas tidak pernah dikosongkan; sekarang `delete all`). Lima kartu kiri (CPU · Memori · Disk · Jaringan · GPU) bisa diklik dan mengganti panel kanan, masing-masing dengan warna sendiri. Tombol ID/EN kini mengubah **seluruh** teks: dulu satu perintah Tcl yang gagal membatalkan sisa skrip, sekarang tiap perintah dijalankan sendiri. Halaman GPU menjelaskan keadaannya di dalam panel, tanpa dialog modal. |
 | `1.0.0-m10` | Halaman Kinerja disusun ulang mengikuti Windows 11: empat kartu mini dengan percikan (CPU · Memori · Disk · Jaringan) di kiri, nama prosesor + grafik area 60 detik di kanan, di bawahnya delapan baris statistik (Pemakaian · Kecepatan · Proses · Thread · Inti · Prosesor logis · Uptime · Cache L1/L2/L3). Data CPU kini jujur: sampel dengan jeda < 0,2 s tidak lagi dipakai sehingga grafik tidak melompat 0 → 50 % → 0 %. |
 | `1.0.0-m9` | Nomor versi dinaikkan; pemasangan lewat GDebi tidak lagi tampak macet (6 berkas dalam paket). |
 | `1.0.0-m8` | Skrip Tcl dibongkar ke `$XDG_RUNTIME_DIR` sekali saja; `dpkg -i` selesai dalam 0,1 detik. |

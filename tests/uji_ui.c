@@ -197,6 +197,75 @@ int main(void)
             angka(i, "winfo ismapped .batang.isi.tumpuk.proses") == 1 &&
                 angka(i, "llength [.batang.isi.tumpuk.proses.bingkai.t children {}]") > 5, "");
 
+    /* ---- m11: lima kartu Kinerja bisa diklik ---- */
+    Tcl_Eval(i, "kabatask_halaman 1");
+    Tcl_Eval(i, "update");
+    {
+        static const char *kartu[] = {"cpu", "mem", "disk", "net", "gpu"};
+        /* uji ini berjalan dalam bahasa ID (bawaan aplikasi) */
+        static const char *harap[] = {"CPU", "Memori", "Disk", "Jaringan", "GPU"};
+        int semua_ok = 1;
+        for (int k = 0; k < 5; k++) {
+            char skrip[400];
+            snprintf(skrip, sizeof skrip,
+                     "event generate .batang.isi.tumpuk.kinerja.badan.kiri.%s "
+                     "<Button-1> -x 20 -y 20; update; "
+                     ".batang.isi.tumpuk.kinerja.badan.kanan.gjudul cget -text",
+                     kartu[k]);
+            if (Tcl_Eval(i, skrip) != TCL_OK ||
+                strcmp(Tcl_GetStringResult(i), harap[k]) != 0) {
+                semua_ok = 0;
+                snprintf(catatan, sizeof catatan, "kartu %s -> %s", kartu[k],
+                         Tcl_GetStringResult(i));
+                break;
+            }
+        }
+        periksa("lima kartu Kinerja bisa diklik (CPU/Memori/Disk/Jaringan/GPU)",
+                semua_ok, semua_ok ? "cpu mem disk net gpu" : catatan);
+    }
+
+    /* ---- m11: kanvas tidak menumpuk (dulu "delete semua" gagal) ---- */
+    {
+        Tcl_Eval(i, "kabatask_kinerja 0");
+        for (int k = 0; k < 4; k++) {
+            pk_ui_detak(ui);
+            Tcl_Eval(i, "update");
+        }
+        char skrip[300];
+        snprintf(skrip, sizeof skrip,
+                 "llength [.batang.isi.tumpuk.kinerja.badan.kanan.kotak.grafik "
+                 "find all]");
+        int item = Tcl_Eval(i, skrip) == TCL_OK ? atoi(Tcl_GetStringResult(i)) : -1;
+        snprintf(catatan, sizeof catatan, "%d item setelah 4 detak", item);
+        /* 3 garis bantu + isi + garis = 5; lebih dari 8 berarti menumpuk */
+        periksa("kanvas grafik dikosongkan tiap detak (tidak menumpuk)",
+                item >= 0 && item <= 8, catatan);
+    }
+
+    /* ---- m11: bahasa berganti utuh, termasuk Tentang dan sidebar ---- */
+    {
+        Tcl_Eval(i, "kabatask_setbhs 1");
+        Tcl_Eval(i, "update");
+        int sidebar = strcmp(teks(i, ".batang.sisi.dalam.kinerja.t cget -text"),
+                             "Performance") == 0;
+        int kredit = strcmp(teks(i, ".batang.isi.tumpuk.tentang.kredit cget -text"),
+                            "Made by Katon Bagaskoro") == 0;
+        int versi = strncmp(teks(i, ".batang.isi.tumpuk.tentang.versi cget -text"),
+                            "version ", 8) == 0;
+        int stat = strcmp(teks(i,
+                     ".batang.isi.tumpuk.kinerja.badan.kanan.stat.pemakaian.l "
+                     "cget -text"), "Utilization") == 0;
+        snprintf(catatan, sizeof catatan, "sidebar=%d kredit=%d versi=%d stat=%d",
+                 sidebar, kredit, versi, stat);
+        periksa("EN mengubah sidebar, Tentang, dan baris statistik sekaligus",
+                sidebar && kredit && versi && stat, catatan);
+        Tcl_Eval(i, "kabatask_setbhs 0");
+        Tcl_Eval(i, "update");
+        int balik = strcmp(teks(i, ".batang.sisi.dalam.kinerja.t cget -text"),
+                           "Kinerja") == 0;
+        periksa("ID mengembalikan seluruh teks", balik, "");
+    }
+
     pk_ui_bebas(ui);
     Tcl_DeleteInterp(i);
 
