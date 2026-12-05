@@ -5,6 +5,7 @@
  *   kabatask-c --ukur-saja  cetak statistik lalu keluar (untuk CI)
  */
 #define _POSIX_C_SOURCE 200809L
+#include "model.h"
 #include "proc.h"
 #include <tk.h>
 #include "tkwrap.h"
@@ -73,6 +74,24 @@ int main(int argc, char **argv)
 
     double t0 = kini_ms();
 
+    /* --- diagnosa tanpa layar: tidak butuh Tcl/Tk sama sekali --- */
+    /* --- tanpa layar: --ukur-saja tidak butuh UI --- */
+    if (ukur && keluar_segera) {
+        struct pk_app app;
+        memset(&app, 0, sizeof app);
+        pk_detak(&app);
+        long kb = rss_kb();
+        printf("KabaTask-C versi        : %s\n", PK_VERSI);
+        printf("waktu start Tcl+Tk      : %6.1f ms\n", kini_ms() - t0);
+        printf("RSS                     : %6ld KiB (%.1f MiB)\n", kb, kb / 1024.0);
+        printf("ncpu                    : %d\n", app.sys.ncpu);
+        printf("memori total            : %.0f MiB\n", app.sys.mem_total_kb / 1024.0);
+        printf("proses                  : %d (grup %d)\n", app.nprocs, app.ngrup);
+        printf("CPU sistem              : %.1f %%\n", app.cpu_sistem);
+        fflush(stdout);
+        return 0;
+    }
+
     /* --- Tcl dengan pustaka skrip yang cocok --- */
     const char *tcl_lib = getenv("KABATASK_TCL_LIB");
     if (!tcl_lib && access("/usr/lib/kabatask-c/tcl8.6/init.tcl", R_OK) == 0)
@@ -101,6 +120,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
+
     /* --- UI --- */
     struct pk_ui *ui = NULL;
     pk_ui_init(&ui, interp);
@@ -118,12 +138,6 @@ int main(int argc, char **argv)
         printf("ncpu                    : %d\n", sys.ncpu);
         printf("memori total            : %.0f MiB\n", sys.mem_total_kb / 1024.0);
         fflush(stdout);
-    }
-
-    if (keluar_segera) {
-        pk_ui_bebas(ui);
-        Tcl_DeleteInterp(interp);
-        return 0;
     }
 
     /* --- detak + mainloop --- */

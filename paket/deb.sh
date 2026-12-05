@@ -28,7 +28,7 @@ Section: utils
 Priority: optional
 Architecture: $ARCH
 Maintainer: Katon Bagaskoro <225383610+Katon17@users.noreply.github.com>
-Depends: libc6 (>= 2.34), libfreetype6, libfontconfig1, libx11-6
+Depends: libc6 (>= 2.34), libfreetype6 | libfreetype6t64, libfontconfig1, libx11-6
 Homepage: https://github.com/Katon17/kabatask
 Description: Task manager super ringan (C + Tk, tanpa Python)
  Versi C dari KabaTask. Tk dan Tcl dilink statis sehingga tidak memerlukan
@@ -108,18 +108,12 @@ done
 cp "$HERE/README.md" "$AKAR/usr/share/doc/kabatask-c/README.md" 2>/dev/null || true
 cp "$HERE/VERSION" "$AKAR/usr/share/doc/kabatask-c/VERSION" 2>/dev/null || true
 
-cat > "$AKAR/DEBIAN/postinst" <<'EOF'
-#!/bin/sh
-set -e
-if command -v gtk-update-icon-cache >/dev/null 2>&1; then
-    gtk-update-icon-cache -q /usr/share/icons/hicolor 2>/dev/null || true
-fi
-exit 0
-EOF
-chmod 755 "$AKAR/DEBIAN/postinst"
+# Sengaja TIDAK ada postinst/preinst: paket ini hanya menaruh berkas. Sebagian
+# sistem menggantung lama saat menjalankan trigger ikon, dan skrip pasca-pasang
+# membuat dpkg/apt tampak "stuck". Tanpa skrip, pemasangan selesai seketika.
 
 # --- bangun --------------------------------------------------------------
-dpkg-deb --root-owner-group -Zxz --build "$AKAR" "$DEB" >/dev/null
+dpkg-deb --root-owner-group -Zgzip --build "$AKAR" "$DEB" >/dev/null
 echo "selesai: $DEB"
 echo "ukuran : $(stat -c%s "$DEB") bita"
 dpkg-deb -f "$DEB" Package Version Depends
