@@ -368,6 +368,73 @@ static void tes_gpu_power_dan_kartu_kedua(void)
     unsetenv("KABATASK_DRM");
 }
 
+/* m18: struktur PERSIS seperti laptop pengguna (Mint 22.3, kernel 6.8):
+ *   - nama kartu dari card1, tetapi berkas gt/ ada di card0/gt/
+ *   - tidak ada <device>/gt sama sekali
+ *   - PMU i915 ada tetapi perf ditolak (paranoid 4)
+ * m17 gagal di sini: frekuensi tetap -1 MHz dan RC6 -1 ms. */
+static void tes_gpu_struktur_laptop_pengguna(void)
+{
+    const char *akar = "/tmp/kaba-uji-sys3";
+    char perintah[900], jalur[900];
+    snprintf(perintah, sizeof perintah,
+             "rm -rf %s && mkdir -p %s/class/drm/card0/device "
+             "%s/class/drm/card1/device %s/class/drm/card0/gt "
+             "%s/bus/event_source/devices/i915/events %s/drv",
+             akar, akar, akar, akar, akar, akar);
+    if (system(perintah) != 0) {
+        printf("  (pohon sysfs tiruan gagal dibuat, uji dilewati)\n");
+        return;
+    }
+    snprintf(jalur, sizeof jalur, "%s/class/drm/card0/device/vendor", akar);
+    tulis_berkas(jalur, "0x8086\n");
+    snprintf(jalur, sizeof jalur, "%s/class/drm/card1/device/vendor", akar);
+    tulis_berkas(jalur, "0x8086\n");
+    snprintf(jalur, sizeof jalur, "%s/class/drm/card1/device/product_name", akar);
+    tulis_berkas(jalur, "Intel(R) HD Graphics 620\n");
+    /* kedua kartu punya driver: kartu pertama (card0) yang dipilih */
+    (void)system("ln -sfn /tmp/kaba-uji-sys3/drv "
+                 "/tmp/kaba-uji-sys3/class/drm/card0/device/driver");
+    (void)system("ln -sfn /tmp/kaba-uji-sys3/drv "
+                 "/tmp/kaba-uji-sys3/class/drm/card1/device/driver");
+    /* berkas RPS/RC6 hanya di card0/gt/ — BUKAN di device/gt */
+    snprintf(jalur, sizeof jalur, "%s/class/drm/card0/gt/rps_cur_freq_mhz", akar);
+    tulis_berkas(jalur, "300\n");
+    snprintf(jalur, sizeof jalur, "%s/class/drm/card0/gt/rps_max_freq_mhz", akar);
+    tulis_berkas(jalur, "1000\n");
+    snprintf(jalur, sizeof jalur, "%s/class/drm/card0/gt/rc6_residency_ms", akar);
+    tulis_berkas(jalur, "120000\n");
+    snprintf(jalur, sizeof jalur, "%s/bus/event_source/devices/i915/type", akar);
+    tulis_berkas(jalur, "10\n");
+    snprintf(jalur, sizeof jalur,
+             "%s/bus/event_source/devices/i915/events/rcs0-busy", akar);
+    tulis_berkas(jalur, "config=0x1d00\n");
+
+    setenv("KABATASK_SYS", akar, 1);
+    setenv("KABATASK_DRM", "/tmp/kaba-uji-sys3/class/drm", 1);
+
+    struct pk_gpuinfo g;
+    pk_read_gpuinfo(&g);
+    PERIKSA(g.ada == 1, "kartu ditemukan");
+    PERIKSA(g.kini_mhz == 300 && g.maks_mhz == 1000,
+            "frekuensi terbaca walau berkas di kartu lain (%d/%d MHz)",
+            g.kini_mhz, g.maks_mhz);
+    PERIKSA(g.rc6_ms == 120000, "RC6 terbaca dari card0/gt (%ld ms)", g.rc6_ms);
+    PERIKSA(g.pmu_ada == 1, "PMU i915 terdeteksi");
+
+    pk_gpu_perkiraan(&g);
+    PERIKSA(g.pemakaian_pct >= 0,
+            "pemakaian terisi tanpa izin perf (%d%%)", g.pemakaian_pct);
+    PERIKSA(g.sumber_pemakaian[0] != 0, "sumber angka ditulis (%s)",
+            g.sumber_pemakaian);
+    PERIKSA(pk_gpu_pmu_galat() != 0,
+            "errno perf TIDAK dilaporkan 0 saat percobaan gagal (%d)",
+            pk_gpu_pmu_galat());
+
+    unsetenv("KABATASK_SYS");
+    unsetenv("KABATASK_DRM");
+}
+
 int main(void)
 {
     printf("KabaTask-C — tes sampler /proc\n");
@@ -382,6 +449,7 @@ int main(void)
     tes_waktu_aktif_disk();
     tes_gpu_jalur_lain();
     tes_gpu_power_dan_kartu_kedua();
+    tes_gpu_struktur_laptop_pengguna();
 
     printf("\n");
     if (gagal) {

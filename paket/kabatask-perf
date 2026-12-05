@@ -20,12 +20,17 @@
 # Kalau kamu ingin angka persis seperti intel-gpu-top (event perf RCS0),
 # pilihannya hanya dua, dan keduanya perlu keputusan sadarmu:
 #
-#   A. kernel.perf_event_paranoid = 2   (berlaku untuk SELURUH SISTEM)
+#   A. kernel.perf_event_paranoid = 0   (berlaku untuk SELURUH SISTEM)
 #   B. CAP_SYS_ADMIN pada satu berkas   (praktis seluas root untuk perf)
+#
+# CATATAN PENTING: nilai 2 TIDAK cukup. Event engine i915 adalah event
+# SELURUH SISTEM; kernel mengizinkannya hanya pada perf_event_paranoid <= 0.
+# Nilai 2 hanya membolehkan pengukuran PER-PROSES, sedangkan pemakaian GPU
+# bukan milik satu proses.
 #
 # Pemakaian:
 #   kabatask-perf status         lihat keadaan (tidak mengubah apa pun)
-#   kabatask-perf sysctl-2       pilihan A, berlaku seluruh sistem
+#   kabatask-perf sysctl-0       pilihan A, berlaku seluruh sistem (paranoid=0)
 #   kabatask-perf sysctl-batal   kembalikan perf_event_paranoid ke nilai asal
 #   kabatask-perf hapus          cabut capability dari biner (kalau pernah diberi)
 set -e
@@ -42,9 +47,13 @@ status() {
     p=$(paranoid)
     echo "biner KabaTask-C      : $BINER"
     echo "perf_event_paranoid   : $p"
-    if [ "$p" != "?" ] && [ "$p" -le 2 ] 2>/dev/null; then
+    if [ "$p" != "?" ] && [ "$p" -le 0 ] 2>/dev/null; then
         echo "keadaan               : perf TERBUKA — KabaTask-C bisa memakai PMU i915"
         echo "                        (angka persis seperti intel-gpu-top)"
+    elif [ "$p" = "1" ] || [ "$p" = "2" ]; then
+        echo "keadaan               : perf hanya untuk PER-PROSES (paranoid=$p)"
+        echo "                        event engine i915 butuh paranoid <= 0, jadi"
+        echo "                        KabaTask-C tetap memakai RC6 + frekuensi"
     else
         echo "keadaan               : perf DITUTUP untuk pengguna biasa"
         echo "                        KabaTask-C memakai RC6 + frekuensi (tetap ada angka)"
@@ -59,13 +68,15 @@ status() {
     fi
 }
 
-sysctl_2() {
+sysctl_buka() {
     asal=$(paranoid)
-    if [ "$asal" = "2" ] || [ "$asal" = "1" ] || [ "$asal" = "0" ] || [ "$asal" = "-1" ]; then
+    if [ "$asal" = "0" ] || [ "$asal" = "-1" ]; then
         echo "perf_event_paranoid sudah $asal — tidak ada yang perlu diubah."
         return 0
     fi
-    echo "PERINGATAN: ini membuka perf untuk SELURUH SISTEM, bukan hanya KabaTask-C."
+    echo "PERINGATAN: ini membuka perf untuk SELURUH SISTEM, bukan hanya KabaTask-C,"
+    echo "dan menurunkannya sampai 0 — tingkat paling terbuka (perf event per-CPU"
+    echo "dan seluruh sistem boleh dibaca proses biasa)."
     echo "Kalau kamu tidak butuh angka persis seperti intel-gpu-top, TIDAK PERLU"
     echo "menjalankan perintah ini — tekan Ctrl-C sekarang."
     printf "Ketik 'ya' untuk melanjutkan: "
@@ -74,8 +85,8 @@ sysctl_2() {
 
     mkdir -p /etc/kabatask-c
     [ -f "$CATATAN_ASAL" ] || echo "$asal" > "$CATATAN_ASAL"
-    printf 'kernel.perf_event_paranoid = 2\n' > "$SYSCTL_BARU"
-    sysctl -w kernel.perf_event_paranoid=2 >/dev/null
+    printf 'kernel.perf_event_paranoid = 0\n' > "$SYSCTL_BARU"
+    sysctl -w kernel.perf_event_paranoid=0 >/dev/null
     echo "Selesai. Nilai asal ($asal) disimpan di $CATATAN_ASAL."
     echo "Batalkan kapan saja dengan: sudo kabatask-perf sysctl-batal"
 }
@@ -97,17 +108,17 @@ hapus() {
         setcap -r "$BINER" 2>/dev/null || true
     fi
     echo "Capability pada $BINER dicabut (kalau ada)."
-    echo "Kalau kamu pernah memakai 'kabatask-perf sysctl-2', batalkan dengan:"
+    echo "Kalau kamu pernah memakai 'kabatask-perf sysctl-0', batalkan dengan:"
     echo "  sudo kabatask-perf sysctl-batal"
 }
 
 case "${1:-status}" in
     status|lihat) status ;;
-    sysctl-2|buka) sysctl_2 ;;
+    sysctl-0|sysctl-2|buka) sysctl_buka ;;
     sysctl-batal|batal) sysctl_batal ;;
     hapus|cabut) hapus ;;
     *)
-        echo "pakai: kabatask-perf [status | sysctl-2 | sysctl-batal | hapus]" >&2
+        echo "pakai: kabatask-perf [status | sysctl-0 | sysctl-batal | hapus]" >&2
         exit 2
         ;;
 esac

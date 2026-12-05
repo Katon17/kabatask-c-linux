@@ -381,6 +381,49 @@ int pk_read_iosys(struct pk_iosys *out)
 
 /* --- daftar perangkat untuk halaman Disk & Jaringan --------------------- */
 
+static int baca_angka(const char *jalur, long *keluar);
+
+/* Kenali berkas RPS/RC6 di satu folder — TANPA menebak namanya.
+ *
+ * Kernel menamai berkas ini berbeda-beda: rps_cur_freq_mhz, gt_cur_freq_mhz,
+ * rps_act_freq_mhz, rc6_residency_ms, gt_rc6_residency_ms, ... Jadi yang dipakai
+ * pencocokan pola nama, bukan daftar nama tetap. Ini yang membuat pembacaan
+ * tetap bekerja di kernel yang memindahkan atau mengganti nama berkasnya. */
+static void kenali_argumen_rps(const char *folder, struct pk_gpuinfo *out)
+{
+    DIR *d = opendir(folder);
+    if (!d)
+        return;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        const char *n = e->d_name;
+        if (n[0] == '.')
+            continue;
+        int kena = 0;
+        if (out->rc6_ms < 0 && strstr(n, "rc6") && strstr(n, "residency"))
+            kena = 1;
+        else if (out->kini_mhz < 0 && strstr(n, "freq") &&
+                 (strstr(n, "cur") || strstr(n, "act")))
+            kena = 2;
+        else if (out->maks_mhz < 0 && strstr(n, "freq") && strstr(n, "max"))
+            kena = 3;
+        if (!kena)
+            continue;
+        char jalur[700];
+        snprintf(jalur, sizeof jalur, "%.500s/%.120s", folder, n);
+        long v = -1;
+        if (baca_angka(jalur, &v) != 0)
+            continue;
+        if (kena == 1 && v >= 0)
+            out->rc6_ms = v;
+        else if (kena == 2 && v > 0)
+            out->kini_mhz = (int)v;
+        else if (kena == 3 && v > 0)
+            out->maks_mhz = (int)v;
+    }
+    closedir(d);
+}
+
 /* Akar sysfs. Bisa diganti lewat KABATASK_SYS supaya penguraian i915 (RC6
  * residency, gt_busy, perf PMU) dan pembacaan /proc bisa diuji dengan pohon
  * tiruan — tanpa ini bagian GPU hanya "kelihatan benar" tanpa pernah diuji. */
@@ -897,54 +940,57 @@ void pk_read_gpuinfo(struct pk_gpuinfo *out)
         }
     }
 
-    /* RC6: persentase waktu GPU benar-benar bangun. this value is always
-     * available on Intel (i915) dan tidak butuh perf. Dipakai untuk
-     * memperkirakan pemakaian kalau gt_busy tidak dibuka. */
+    /* 6. frekuensi & RC6.
+     *
+     * Lokasi berkas i915 BERBEDA-BEDA antar-kernel dan antar-kartu:
+     *   lama      : <perangkat>/gt_cur_freq_mhz
+     *   menengah  : <perangkat>/gt/gt0/rps_cur_freq_mhz
+     *   baru      : <perangkat>/power/rps_cur_freq_mhz   (kernel 6.x)
+     *   di kartu  : /sys/class/drm/cardN/gt/...          (bukan lewat device/)
+     *
+     * Menebak daftar folder terbukti gagal di laptop pengguna (frekuensi & RC6
+     * tetap -1 padahal intel-gpu-top membacanya). Sekarang berkasnya DICARI
+     * sungguhan: telusuri folder perangkat dan folder kartu (gt/, power/,
+     * drm/cardN/) sampai kedalaman terbatas, lalu pakai nama berkasnya. */
     {
-        const char *rc6[] = {"%s/rc6_residency_ms", "%s/gt0/rc6_residency_ms",
-                             "%s/rc6p_residency_ms", NULL};
-        /* beberapa kernel menaruhnya di perangkat/power/ */
-        snprintf(jalur, sizeof jalur, "%s/power/rc6_residency_ms", perangkat);
-        if (baca_angka(jalur, &v) == 0)
-            out->rc6_ms = v;
-        long rc6_ms = -1;
-        for (int k = 0; rc6[k] && rc6_ms < 0; k++) {
-            snprintf(jalur, sizeof jalur, rc6[k], folder_gt0);
-            if (baca_angka(jalur, &rc6_ms) != 0) {
-                rc6_ms = -1;
-                snprintf(jalur, sizeof jalur, rc6[k], folder_gt);
-                if (baca_angka(jalur, &rc6_ms) != 0)
-                    rc6_ms = -1;
+        /* daftar folder yang mungkin memuat berkas RPS/RC6 */
+        char kandidat_folder[24][420];
+        int nf = 0;
+        snprintf(kandidat_folder[nf++], sizeof kandidat_folder[0], "%s", perangkat);
+        snprintf(kandidat_folder[nf++], sizeof kandidat_folder[0], "%s/gt", perangkat);
+        snprintf(kandidat_folder[nf++], sizeof kandidat_folder[0], "%s/gt/gt0", perangkat);
+        snprintf(kandidat_folder[nf++], sizeof kandidat_folder[0], "%s/power", perangkat);
+        /* SEMUA kartu di <akar>/cardN — bukan hanya kartu yang terpilih.
+         * Di laptop pengguna, nama kartu terbaca dari card1 tetapi berkas
+         * RC6/RPS ada di card0/gt/; dulu hanya satu kartu yang dilihat
+         * sehingga frekuensi tetap -1 MHz. */
+        DIR *dk = opendir(akar);
+        if (dk) {
+            struct dirent *ek;
+            while ((ek = readdir(dk))) {
+                if (strncmp(ek->d_name, "card", 4) != 0 || strchr(ek->d_name, '-'))
+                    continue;
+                if (nf + 4 >= (int)(sizeof kandidat_folder / sizeof kandidat_folder[0]))
+                    break;
+                snprintf(kandidat_folder[nf++], sizeof kandidat_folder[0],
+                         "%.120s/%.40s/gt", akar, ek->d_name);
+                snprintf(kandidat_folder[nf++], sizeof kandidat_folder[0],
+                         "%.120s/%.40s/gt/gt0", akar, ek->d_name);
+                snprintf(kandidat_folder[nf++], sizeof kandidat_folder[0],
+                         "%.120s/%.40s/device/gt", akar, ek->d_name);
+                snprintf(kandidat_folder[nf++], sizeof kandidat_folder[0],
+                         "%.120s/%.40s/device/gt/gt0", akar, ek->d_name);
             }
+            closedir(dk);
         }
-        if (rc6_ms >= 0)
-            out->rc6_ms = rc6_ms;      /* jangan menimpa hasil dari power/ */
-    }
+        /* kalau folder device/gt/gt0 ada, di dalamnya bisa ada power/ */
+        snprintf(kandidat_folder[nf++], sizeof kandidat_folder[0],
+                 "%s/gt/gt0/power", perangkat);
 
-    /* 6. frekuensi. Lokasinya berbeda antar-kernel:
-     *      lama : <perangkat>/gt_cur_freq_mhz
-     *      baru : <perangkat>/gt/gt0/rps_cur_freq_mhz
-     *    Jadi ketiga tempat dicoba berurutan. */
-    const char *nama_cur[] = {"gt_cur_freq_mhz", "rps_cur_freq_mhz",
-                              "rps_act_freq_mhz", NULL};
-    const char *nama_maks[] = {"gt_max_freq_mhz", "rps_max_freq_mhz", NULL};
-    /* Kernel ≥ 5.11 (termasuk 6.8 di Mint 22.3) memindahkan sebagian berkas
-     * RPS ke <perangkat>/power/ (power/rps_cur_freq_mhz). Dulu hanya "", "/gt",
-     * dan "/gt/gt0" yang dicoba, sehingga frekuensi tampil "—". */
-    const char *folder[] = {"", "/gt", "/gt/gt0", "/power", "/drm/card0/gt",
-                            "/drm/card0/gt/gt0"};
-    for (size_t f = 0; f < sizeof folder / sizeof folder[0] && out->kini_mhz < 0; f++) {
-        for (int k = 0; nama_cur[k] && out->kini_mhz < 0; k++) {
-            snprintf(jalur, sizeof jalur, "%s%s/%s", perangkat, folder[f], nama_cur[k]);
-            if (baca_angka(jalur, &v) == 0)
-                out->kini_mhz = (int)v;
-        }
-    }
-    for (size_t f = 0; f < sizeof folder / sizeof folder[0] && out->maks_mhz < 0; f++) {
-        for (int k = 0; nama_maks[k] && out->maks_mhz < 0; k++) {
-            snprintf(jalur, sizeof jalur, "%s%s/%s", perangkat, folder[f], nama_maks[k]);
-            if (baca_angka(jalur, &v) == 0)
-                out->maks_mhz = (int)v;
+        for (int f = 0; f < nf; f++) {
+            kenali_argumen_rps(kandidat_folder[f], out);
+            if (out->kini_mhz >= 0 && out->maks_mhz >= 0 && out->rc6_ms >= 0)
+                break;
         }
     }
 
@@ -1020,8 +1066,11 @@ void pk_read_gpuinfo(struct pk_gpuinfo *out)
 
     /* 9. catatan supaya UI bisa menjelaskan yang tidak terbaca */
     if (out->pemakaian_pct < 0) {
-        if (out->pmu_ada && (pk_gpu_pmu_galat() == EACCES ||
-                             pk_gpu_pmu_galat() == EPERM))
+        int gperf = pk_gpu_pmu_galat();
+        if (out->pmu_ada && gperf == -1)
+            snprintf(out->catatan, sizeof out->catatan,
+                     "PMU i915 ada, tetapi berkas event busy tidak ditemukan");
+        else if (out->pmu_ada && (gperf == EACCES || gperf == EPERM))
             /* Jangan menyarankan setcap cap_perfmon: kernel Ubuntu/Mint hanya
              * menerima CAP_SYS_ADMIN pada perf_event_paranoid>=3 (bug Ubuntu
              * #2131046). Yang jujur: sebutkan bahwa ini soal izin, dan bahwa
@@ -1123,7 +1172,11 @@ void pk_gpu_perkiraan(struct pk_gpuinfo *g)
  * mengembalikan -1 dan halaman GPU menjelaskan angka paranoid-nya, bukan
  * berpura-pura GPU-nya rusak.
  */
-/* Sebab terakhir kegagalan perf_event_open (0 = tidak ada masalah). */
+/* Sebab terakhir kegagalan perf_event_open.
+ *   0        = belum dicoba  -> JANGAN dianggap "terbuka" (dulu begitu, dan
+ *              itu menghasilkan pesan bohong "PMU terbuka" padahal tidak)
+ *   -1       = PMU/berkas event tidak ditemukan (bukan soal izin)
+ *   >0       = errno asli dari perf_event_open (13 = izin ditolak) */
 static int galat_perf = 0;
 
 int pk_gpu_pmu_galat(void)
@@ -1173,8 +1226,10 @@ static int pmu_buka(struct pmu_i915 *pmu)
     char jalur[400], isi[128];
     snprintf(jalur, sizeof jalur, "%s/bus/event_source/devices/i915/type",
              akar_sys());
-    if (baca_baris(jalur, isi, sizeof isi) != 0)
+    if (baca_baris(jalur, isi, sizeof isi) != 0) {
+        galat_perf = -1;               /* bukan soal izin: berkasnya tidak ada */
         return -1;
+    }
     pmu->tipe = (double)strtol(isi, NULL, 0);
 
     /* event engine RCS0 (Render/3D). Nama berkasnya: events/rcs0-busy —
@@ -1193,8 +1248,36 @@ static int pmu_buka(struct pmu_i915 *pmu)
         if (konfig > 0)
             pmu->konfig = (unsigned long long)konfig;
     }
-    if (!pmu->konfig)
+    if (!pmu->konfig) {
+        /* Nama event berbeda antar-kernel: cari berkas apa pun di folder
+         * events/ yang mengandung "busy" dan "rcs". */
+        char folder_ev[300];
+        snprintf(folder_ev, sizeof folder_ev, "%s/bus/event_source/devices/i915/events",
+                 akar_sys());
+        DIR *d = opendir(folder_ev);
+        if (d) {
+            struct dirent *e;
+            while ((e = readdir(d))) {
+                if (e->d_name[0] == '.' || !strstr(e->d_name, "busy"))
+                    continue;
+                snprintf(jalur, sizeof jalur, "%.240s/%.100s", folder_ev, e->d_name);
+                if (baca_baris(jalur, isi, sizeof isi) != 0)
+                    continue;
+                long konfig = urai_kunci(isi, "event");
+                if (konfig < 0)
+                    konfig = urai_kunci(isi, "config");
+                if (konfig > 0) {
+                    pmu->konfig = (unsigned long long)konfig;
+                    break;
+                }
+            }
+            closedir(d);
+        }
+    }
+    if (!pmu->konfig) {
+        galat_perf = -1;               /* tidak ada event busy: bukan soal izin */
         return -1;
+    }
 
     struct perf_event_attr attr;
     memset(&attr, 0, sizeof attr);
@@ -1206,13 +1289,25 @@ static int pmu_buka(struct pmu_i915 *pmu)
     /* pid = 0, cpu = -1 → menghitung aktivitas GPU SELURUH SISTEM (bukan hanya
      * proses ini); itu tepat untuk pemakaian GPU dan itulah yang dipakai
      * intel-gpu-top. */
-    errno = 0;
-    int fd = (int)syscall(SYS_perf_event_open, &attr, 0, -1, -1, 0);
+    /* Event engine i915 adalah event SELURUH SISTEM (bukan per-proses).
+     * Dua bentuk yang sah, dicoba berurutan:
+     *   1. pid=0,  cpu=-1  → seluruh sistem   (butuh perf_event_paranoid <= 0)
+     *   2. pid=-1, cpu=0   → per-CPU          (butuh perf_event_paranoid <= 0)
+     * Kalau keduanya ditolak, sebabnya disimpan agar halaman GPU bisa
+     * menjelaskan dengan tepat (izin vs event tidak ada) — dulu errno 0
+     * dilaporkan sebagai "PMU terbuka" padahal percobaannya tidak pernah
+     * sampai ke perf_event_open. */
+    int fd = -1;
+    int galat_terakhir = 0;
+    for (int cara = 0; cara < 2 && fd < 0; cara++) {
+        errno = 0;
+        fd = cara == 0 ? (int)syscall(SYS_perf_event_open, &attr, 0, -1, -1, 0)
+                       : (int)syscall(SYS_perf_event_open, &attr, -1, 0, -1, 0);
+        if (fd < 0)
+            galat_terakhir = errno;
+    }
     if (fd < 0) {
-        /* Simpan sebabnya: EACCES/EPERM = izin, ENOENT = event tidak dikenal.
-         * Halaman GPU memakai ini untuk menjelaskan sebabnya dengan tepat,
-         * bukan "tidak terbaca" yang tidak menjelaskan apa pun. */
-        galat_perf = errno;
+        galat_perf = galat_terakhir;
         return -1;
     }
     galat_perf = 0;

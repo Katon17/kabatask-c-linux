@@ -47,7 +47,7 @@ sudo apt install build-essential libtcl8.6 libtk8.6 libx11-dev \
                  libxft-dev libfontconfig1-dev xvfb
 
 make            # bangun tes + pembanding
-make test       # 61 asersi, tanpa GUI
+make test       # 68 asersi, tanpa GUI
 make banding    # bandingkan sampler C dengan versi Python
 make asan       # tes dengan AddressSanitizer + UBSan
 make deb        # bungkus .deb (Tk statis, dependensi minimal)
@@ -78,7 +78,7 @@ src/ui.h          pk_ui_init / pk_ui_detak / pk_ui_jeda / pk_ui_bebas
 src/tkwrap.c      pembungkus Tcl_Eval supaya galat Tcl tidak mematikan program
 src/main.c        titik masuk: --versi, --ukur, --ukur-saja, detak 1000 ms
 src/shim.c        fmod sendiri → glibc minimum 2.35
-tests/test_proc.c 61 asersi: rumus CPU, parsing nama, PSS <= RSS, scan, perangkat Disk/Jaringan, waktu aktif disk
+tests/test_proc.c 68 asersi: rumus CPU, parsing nama, PSS <= RSS, scan, perangkat Disk/Jaringan, waktu aktif disk
 tests/banding.c   pembanding keluaran dengan versi Python
 paket/deb.sh      pembungkus .deb dengan dependensi minimal
 HASIL-UKUR.md     semua angka perbandingan Python vs C
@@ -220,6 +220,7 @@ Dibuat di Semarang oleh **Katon Bagaskoro**, dengan bantuan 19 model AI.
 
 | Versi | Isi |
 | ----- | --- |
+| `1.0.0-m18` | **Pembacaan GPU tidak lagi menebak lokasi berkas.** Di laptop pengguna (kernel 6.8, nama kartu dari `card1`, berkas i915 di `card0/gt/`), m17 masih menampilkan frekuensi `-1 MHz` dan RC6 `-1 ms` karena hanya menebak beberapa folder tetap. Sekarang berkas `rps_*`/`rc6_*` **dicari sungguhan**: semua `cardN` di telusuri (termasuk `gt/`, `gt/gt0/`, `power/`, `device/gt/`) dan dikenali dari **pola nama**, bukan nama tetap. Sekalian diperbaiki: `--periksa` dulu mencetak `izin perf (errno): 0 (PMU terbuka)` padahal percobaannya bahkan tidak sampai ke `perf_event_open` (gagal saat mencari nama event) — sekarang 0 hanya berarti benar-benar terbuka, `-1` berarti berkas event tidak ada. `perf_event_open` kini mencoba dua bentuk (seluruh sistem `pid=0,cpu=-1` lalu per-CPU `pid=-1,cpu=0`), dan `kabatask-perf sysctl-0` memakai nilai 0 karena event engine i915 adalah event seluruh sistem (paranoid 2 hanya cukup untuk per-proses). |
 | `1.0.0-m17` | **Izin GPU dibuat sesempit mungkin, dan angka tetap ada tanpa izin.** (a) Frekuensi & RC6 kini dicari juga di `<perangkat>/power/` — di kernel 6.8 (Mint 22.3) di situlah `rps_cur_freq_mhz` dan `rc6_residency_ms` berada, sehingga panel GPU tidak lagi kosong. (b) Kartu yang **punya driver** diutamakan, bukan selalu `card0`. (c) PMU i915 dibuka dengan `pid=0, cpu=-1` (seluruh sistem) dan `errno` kegagalannya disimpan, sehingga aplikasi bisa menyarankan tindakan yang tepat. (d) Paket membawa **`kabatask-perf`** yang **memeriksa** keadaan izin tanpa mengubah apa pun secara diam-diam (`status`), dan hanya membuka perf kalau pengguna mengetik `sysctl-2` lalu mengonfirmasi. Catatan penting: `setcap cap_perfmon+ep` **tidak menolong** di kernel Ubuntu/Mint — patch Ubuntu hanya menerima `CAP_SYS_ADMIN` pada `perf_event_paranoid>=3` (bug Ubuntu #2131046). Karena itu jalur utama tetap RC6 + frekuensi yang **tidak butuh izin sama sekali**. |
 | `1.0.0-m16` | **GPU: beda jalur baca, bukan GPU rusak.** Pesan lama "tidak dibuka driver i915" menyesatkan: pada kernel baru angka pemakaian tidak ada di `gt_busy`, tetapi ada di **i915 PMU (perf)** — jalur yang dipakai `intel-gpu-top` — dan di **RC6 residency**. KabaTask-C sekarang mencoba empat jalur berurutan: `gt_busy`/`gt_busy_percent` di sysfs → `perf_event_open` pada PMU i915 (syscall langsung, tanpa libdrm/perf) → RC6 → frekuensi. Sumber angkanya ditulis di judul kotak ("% Pemakaian · RC6 residency") dan di baris Catatan. Diperbaiki juga: folder `gt/` dibaca dari `card0/device/gt` (sebelumnya `card0/gt`, sehingga RC6/frekuensi tidak pernah terbaca), dan `--periksa` kini menampilkan keberadaan PMU, `perf_event_paranoid`, serta RC6. |
 | `1.0.0-m15` | **Halaman Disk, Jaringan, dan GPU tidak lagi kosong.** Dulu ketiganya hanya menaruh dua-tiga baris teks di tengah kanvas sehingga tampak rusak. Sekarang Disk dan Jaringan punya **grafik area 60 detik** dengan skala sendiri (dulu nilai kB/dtk dinormalkan ke 100 sehingga grafik menempel di garis dasar), daftar perangkat nyata (nama + model + total I/O dari `/sys/block` dan `/proc/net/dev`), baris **Waktu aktif** dari `io_ticks` `/proc/diskstats`, dan keterangan jelas kalau memang belum ada lalu lintas. GPU: kalau driver tidak membuka `gt_busy`, pemakaian **diperkirakan dari frekuensi** (ditulis terang-terangan sebagai perkiraan) sehingga grafiknya terisi, dan baris "Pemakaian" tidak lagi berisi "—". Sekalian diperbaiki: `-nan%` pada Waktu aktif (variabel lokal menutupi selang waktu), dan `--periksa` untuk mencetak angka mentah `/proc`/`/sys` saat ada yang mencurigakan. |
