@@ -777,9 +777,18 @@ void pk_read_gpuinfo(struct pk_gpuinfo *out)
             char uji[400];
             snprintf(uji, sizeof uji, "%.120s/%.60s/device/vendor", akar, e->d_name);
             if (access(uji, R_OK) == 0) {
-                snprintf(perangkat, sizeof perangkat, "%.120s/%.60s/device", akar,
-                         e->d_name);
-                break;
+                /* Utamakan kartu yang punya driver terpasang; kalau bukan, tetap
+                 * diingat sebagai cadangan. Dulu card0 selalu dipakai walaupun
+                 * kartu sebenarnya ada di card1 (mis. iGPU + dGPU). */
+                char uji_drv[420];
+                snprintf(uji_drv, sizeof uji_drv, "%.120s/%.60s/device/driver",
+                         akar, e->d_name);
+                if (!perangkat[0] || access(uji_drv, F_OK) == 0) {
+                    snprintf(perangkat, sizeof perangkat, "%.120s/%.60s/device",
+                             akar, e->d_name);
+                    if (access(uji_drv, F_OK) == 0)
+                        break;
+                }
             }
         }
         closedir(d);
@@ -894,6 +903,10 @@ void pk_read_gpuinfo(struct pk_gpuinfo *out)
     {
         const char *rc6[] = {"%s/rc6_residency_ms", "%s/gt0/rc6_residency_ms",
                              "%s/rc6p_residency_ms", NULL};
+        /* beberapa kernel menaruhnya di perangkat/power/ */
+        snprintf(jalur, sizeof jalur, "%s/power/rc6_residency_ms", perangkat);
+        if (baca_angka(jalur, &v) == 0)
+            out->rc6_ms = v;
         long rc6_ms = -1;
         for (int k = 0; rc6[k] && rc6_ms < 0; k++) {
             snprintf(jalur, sizeof jalur, rc6[k], folder_gt0);
@@ -904,7 +917,8 @@ void pk_read_gpuinfo(struct pk_gpuinfo *out)
                     rc6_ms = -1;
             }
         }
-        out->rc6_ms = rc6_ms;
+        if (rc6_ms >= 0)
+            out->rc6_ms = rc6_ms;      /* jangan menimpa hasil dari power/ */
     }
 
     /* 6. frekuensi. Lokasinya berbeda antar-kernel:
@@ -914,15 +928,19 @@ void pk_read_gpuinfo(struct pk_gpuinfo *out)
     const char *nama_cur[] = {"gt_cur_freq_mhz", "rps_cur_freq_mhz",
                               "rps_act_freq_mhz", NULL};
     const char *nama_maks[] = {"gt_max_freq_mhz", "rps_max_freq_mhz", NULL};
-    const char *folder[] = {"", "/gt", "/gt/gt0"};
-    for (int f = 0; f < 3 && out->kini_mhz < 0; f++) {
+    /* Kernel ≥ 5.11 (termasuk 6.8 di Mint 22.3) memindahkan sebagian berkas
+     * RPS ke <perangkat>/power/ (power/rps_cur_freq_mhz). Dulu hanya "", "/gt",
+     * dan "/gt/gt0" yang dicoba, sehingga frekuensi tampil "—". */
+    const char *folder[] = {"", "/gt", "/gt/gt0", "/power", "/drm/card0/gt",
+                            "/drm/card0/gt/gt0"};
+    for (size_t f = 0; f < sizeof folder / sizeof folder[0] && out->kini_mhz < 0; f++) {
         for (int k = 0; nama_cur[k] && out->kini_mhz < 0; k++) {
             snprintf(jalur, sizeof jalur, "%s%s/%s", perangkat, folder[f], nama_cur[k]);
             if (baca_angka(jalur, &v) == 0)
                 out->kini_mhz = (int)v;
         }
     }
-    for (int f = 0; f < 3 && out->maks_mhz < 0; f++) {
+    for (size_t f = 0; f < sizeof folder / sizeof folder[0] && out->maks_mhz < 0; f++) {
         for (int k = 0; nama_maks[k] && out->maks_mhz < 0; k++) {
             snprintf(jalur, sizeof jalur, "%s%s/%s", perangkat, folder[f], nama_maks[k]);
             if (baca_angka(jalur, &v) == 0)
@@ -1002,7 +1020,20 @@ void pk_read_gpuinfo(struct pk_gpuinfo *out)
 
     /* 9. catatan supaya UI bisa menjelaskan yang tidak terbaca */
     if (out->pemakaian_pct < 0) {
-        if (out->pmu_ada)
+        if (out->pmu_ada && (pk_gpu_pmu_galat() == EACCES ||
+                             pk_gpu_pmu_galat() == EPERM))
+            /* Jangan menyarankan setcap cap_perfmon: kernel Ubuntu/Mint hanya
+             * menerima CAP_SYS_ADMIN pada perf_event_paranoid>=3 (bug Ubuntu
+             * #2131046). Yang jujur: sebutkan bahwa ini soal izin, dan bahwa
+             * angka di halaman ini tetap ada lewat RC6/frekuensi. */
+            snprintf(out->catatan, sizeof out->catatan,
+                     "Angka dari RC6/frekuensi; event perf RCS0 ditutup "
+                     "perf_event_paranoid");
+        else if (out->pmu_ada && pk_gpu_pmu_galat() != 0)
+            snprintf(out->catatan, sizeof out->catatan,
+                     "PMU i915 ada tetapi event-nya tidak terbuka (errno %d)",
+                     pk_gpu_pmu_galat());
+        else if (out->pmu_ada)
             snprintf(out->catatan, sizeof out->catatan,
                      "i915 PMU ada, tetapi perf_event_paranoid=%ld menutupnya",
                      baca_paranoid());
@@ -1092,6 +1123,14 @@ void pk_gpu_perkiraan(struct pk_gpuinfo *g)
  * mengembalikan -1 dan halaman GPU menjelaskan angka paranoid-nya, bukan
  * berpura-pura GPU-nya rusak.
  */
+/* Sebab terakhir kegagalan perf_event_open (0 = tidak ada masalah). */
+static int galat_perf = 0;
+
+int pk_gpu_pmu_galat(void)
+{
+    return galat_perf;
+}
+
 struct pmu_i915 {
     int fd_busy;                      /* event RCS0 busy */
     double tipe;                      /* PERF_TYPE_* hasil pembacaan sysfs */
@@ -1164,9 +1203,19 @@ static int pmu_buka(struct pmu_i915 *pmu)
     attr.config = pmu->konfig;
     attr.disabled = 0;
     attr.read_format = 0;
-    int fd = (int)syscall(SYS_perf_event_open, &attr, -1, 0, -1, 0);
-    if (fd < 0)
+    /* pid = 0, cpu = -1 → menghitung aktivitas GPU SELURUH SISTEM (bukan hanya
+     * proses ini); itu tepat untuk pemakaian GPU dan itulah yang dipakai
+     * intel-gpu-top. */
+    errno = 0;
+    int fd = (int)syscall(SYS_perf_event_open, &attr, 0, -1, -1, 0);
+    if (fd < 0) {
+        /* Simpan sebabnya: EACCES/EPERM = izin, ENOENT = event tidak dikenal.
+         * Halaman GPU memakai ini untuk menjelaskan sebabnya dengan tepat,
+         * bukan "tidak terbaca" yang tidak menjelaskan apa pun. */
+        galat_perf = errno;
         return -1;
+    }
+    galat_perf = 0;
     pmu->fd_busy = fd;
     pmu->siap = 1;
     return 0;

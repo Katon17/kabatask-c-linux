@@ -68,6 +68,10 @@ void pk_gpu_perkiraan(struct pk_gpuinfo *out);
  * 0 = angka terisi, -1 = tidak diizinkan / tidak tersedia. */
 int pk_gpu_pmu_pct(struct pk_gpuinfo *out);
 
+/* Sebab terakhir kegagalan perf_event_open: 0 = tidak ada, EACCES/EPERM =
+ * izin (perf_event_paranoid / tanpa CAP_PERFMON), ENOENT = event tidak dikenal. */
+int pk_gpu_pmu_galat(void);
+
 struct pk_cpuinfo {
     char model[80];                   /* "Intel(R) Core(TM) i7-7600U CPU @ 2.80GHz" */
     int inti;                         /* inti fisik */

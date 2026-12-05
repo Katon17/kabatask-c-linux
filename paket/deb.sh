@@ -109,6 +109,14 @@ for ukuran in 16 22 24 32 48 64 128 256 512; do
     fi
 done
 
+# --- izin GPU (CAP_PERFMON) ----------------------------------------------
+# Tanpa izin ini KabaTask-C tetap jalan; hanya angka pemakaian GPU yang
+# memakai perkiraan (RC6 / frekuensi). Skrip ini memberi izin SESEMPIT mungkin:
+# capability menempel pada satu berkas, bukan sysctl global.
+mkdir -p "$AKAR/usr/lib/kabatask-c" "$AKAR/usr/sbin"
+cp "$HERE/paket/kabatask-perf" "$AKAR/usr/sbin/kabatask-perf"
+chmod 755 "$AKAR/usr/sbin/kabatask-perf"
+
 cp "$HERE/README.md" "$AKAR/usr/share/doc/kabatask-c/README.md" 2>/dev/null || true
 cp "$HERE/VERSION" "$AKAR/usr/share/doc/kabatask-c/VERSION" 2>/dev/null || true
 

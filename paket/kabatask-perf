@@ -1,0 +1,113 @@
+#!/bin/sh
+# kabatask-perf — pemeriksaan izin GPU KabaTask-C, tanpa menebak.
+#
+# LATAR BELAKANG (penting, jangan disederhanakan)
+# Kernel Ubuntu/Mint menerapkan perf_event_paranoid=4 (tambahan patch Ubuntu).
+# Pada tingkat itu, patch Ubuntu di kernel hanya menerima CAP_SYS_ADMIN:
+#
+#     if (perf_paranoid_any() && !capable(CAP_SYS_ADMIN))
+#             return -EACCES;
+#
+# Artinya `setcap cap_perfmon+ep` TIDAK cukup di kernel Ubuntu/Mint.
+# (Laporan bug Ubuntu #2131046; per November 2025 masih terbuka.)
+# Shell skrip ini karena itu TIDAK menyarankan CAP_PERFMON sebagai jalan utama.
+#
+# APA YANG SEBENARNYA DIBUTUHKAN
+# KabaTask-C sudah menampilkan pemakaian GPU TANPA izin apa pun: angkanya
+# dihitung dari RC6 residency + frekuensi di /sys/class/drm/.../power/.
+# Tidak ada sysctl yang perlu diubah, tidak ada capability yang perlu diberi.
+#
+# Kalau kamu ingin angka persis seperti intel-gpu-top (event perf RCS0),
+# pilihannya hanya dua, dan keduanya perlu keputusan sadarmu:
+#
+#   A. kernel.perf_event_paranoid = 2   (berlaku untuk SELURUH SISTEM)
+#   B. CAP_SYS_ADMIN pada satu berkas   (praktis seluas root untuk perf)
+#
+# Pemakaian:
+#   kabatask-perf status         lihat keadaan (tidak mengubah apa pun)
+#   kabatask-perf sysctl-2       pilihan A, berlaku seluruh sistem
+#   kabatask-perf sysctl-batal   kembalikan perf_event_paranoid ke nilai asal
+#   kabatask-perf hapus          cabut capability dari biner (kalau pernah diberi)
+set -e
+
+BINER=/usr/bin/kabatask-c
+CATATAN_ASAL=/etc/kabatask-c/perf-paranoid-asal
+SYSCTL_BARU=/etc/sysctl.d/90-kabatask-perf.conf
+
+paranoid() {
+    cat /proc/sys/kernel/perf_event_paranoid 2>/dev/null || echo "?"
+}
+
+status() {
+    p=$(paranoid)
+    echo "biner KabaTask-C      : $BINER"
+    echo "perf_event_paranoid   : $p"
+    if [ "$p" != "?" ] && [ "$p" -le 2 ] 2>/dev/null; then
+        echo "keadaan               : perf TERBUKA — KabaTask-C bisa memakai PMU i915"
+        echo "                        (angka persis seperti intel-gpu-top)"
+    else
+        echo "keadaan               : perf DITUTUP untuk pengguna biasa"
+        echo "                        KabaTask-C memakai RC6 + frekuensi (tetap ada angka)"
+        echo "                        setcap cap_perfmon TIDAK menolong di kernel"
+        echo "                        Ubuntu/Mint (hanya CAP_SYS_ADMIN yang diterima)"
+    fi
+    if command -v getcap >/dev/null 2>&1; then
+        echo "capability pada biner : $(getcap "$BINER" 2>/dev/null || echo "(tidak ada)")"
+    fi
+    if [ -f "$SYSCTL_BARU" ]; then
+        echo "berkas sysctl buatan  : $SYSCTL_BARU (dibuat oleh kabatask-perf)"
+    fi
+}
+
+sysctl_2() {
+    asal=$(paranoid)
+    if [ "$asal" = "2" ] || [ "$asal" = "1" ] || [ "$asal" = "0" ] || [ "$asal" = "-1" ]; then
+        echo "perf_event_paranoid sudah $asal — tidak ada yang perlu diubah."
+        return 0
+    fi
+    echo "PERINGATAN: ini membuka perf untuk SELURUH SISTEM, bukan hanya KabaTask-C."
+    echo "Kalau kamu tidak butuh angka persis seperti intel-gpu-top, TIDAK PERLU"
+    echo "menjalankan perintah ini — tekan Ctrl-C sekarang."
+    printf "Ketik 'ya' untuk melanjutkan: "
+    read -r jawab
+    [ "$jawab" = "ya" ] || { echo "dibatalkan."; return 1; }
+
+    mkdir -p /etc/kabatask-c
+    [ -f "$CATATAN_ASAL" ] || echo "$asal" > "$CATATAN_ASAL"
+    printf 'kernel.perf_event_paranoid = 2\n' > "$SYSCTL_BARU"
+    sysctl -w kernel.perf_event_paranoid=2 >/dev/null
+    echo "Selesai. Nilai asal ($asal) disimpan di $CATATAN_ASAL."
+    echo "Batalkan kapan saja dengan: sudo kabatask-perf sysctl-batal"
+}
+
+sysctl_batal() {
+    if [ -f "$CATATAN_ASAL" ]; then
+        asal=$(cat "$CATATAN_ASAL")
+        sysctl -w kernel.perf_event_paranoid="$asal" >/dev/null || true
+        rm -f "$CATATAN_ASAL"
+        echo "perf_event_paranoid dikembalikan ke $asal"
+    else
+        echo "Tidak ada catatan nilai asal; tidak diubah apa pun."
+    fi
+    rm -f "$SYSCTL_BARU"
+}
+
+hapus() {
+    if command -v setcap >/dev/null 2>&1; then
+        setcap -r "$BINER" 2>/dev/null || true
+    fi
+    echo "Capability pada $BINER dicabut (kalau ada)."
+    echo "Kalau kamu pernah memakai 'kabatask-perf sysctl-2', batalkan dengan:"
+    echo "  sudo kabatask-perf sysctl-batal"
+}
+
+case "${1:-status}" in
+    status|lihat) status ;;
+    sysctl-2|buka) sysctl_2 ;;
+    sysctl-batal|batal) sysctl_batal ;;
+    hapus|cabut) hapus ;;
+    *)
+        echo "pakai: kabatask-perf [status | sysctl-2 | sysctl-batal | hapus]" >&2
+        exit 2
+        ;;
+esac

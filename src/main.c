@@ -11,6 +11,7 @@
 #include "tkwrap.h"
 #include "ui.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -125,6 +126,24 @@ int main(int argc, char **argv)
             pk_gpu_perkiraan(&g);
             printf("  pemakaian setelah perkiraan: %d %%  (%s)\n", g.pemakaian_pct,
                    g.sumber_pemakaian[0] ? g.sumber_pemakaian : "-");
+            /* Baru dicetak setelah percobaan perf benar-benar dilakukan. */
+            if (g.pmu_ada)
+                printf("  izin perf (errno)          : %d%s\n", pk_gpu_pmu_galat(),
+                       pk_gpu_pmu_galat() == 0
+                           ? "  (PMU terbuka, angka dari perf)"
+                           : (pk_gpu_pmu_galat() == EACCES ||
+                              pk_gpu_pmu_galat() == EPERM)
+                                 ? "  (izin ditolak kernel: perf_event_paranoid)"
+                                 : "  (event tidak dikenal kernel ini)");
+            {
+                int nyata = strstr(g.sumber_pemakaian, "perf") != NULL ||
+                            strstr(g.sumber_pemakaian, "gt_busy") != NULL;
+                printf("  saran                      : %s\n",
+                       nyata ? "angka nyata dari driver, tidak perlu izin tambahan"
+                             : "biarkan apa adanya (angka dari RC6/frekuensi). "
+                               "Kalau ingin persis seperti intel-gpu-top: "
+                               "sudo kabatask-perf sysctl-2");
+            }
             printf("\nKalau angka di atas wajar, halamannya memang punya data;\n");
             printf("kalau semua nol, berarti mesin ini belum mencatat I/O apa pun.\n");
             return 0;

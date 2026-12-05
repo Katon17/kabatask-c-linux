@@ -317,6 +317,57 @@ static void tes_gpu_jalur_lain(void)
     unsetenv("KABATASK_DRM");
 }
 
+/* m17: frekuensi/RC6 yang dipindahkan kernel ke power/, dan kartu kedua.
+ * Di laptop pengguna (Mint 22.3, kernel 6.8) rps_* dan rc6 ada di folder
+ * power/ — versi lama hanya mencari di "", /gt, /gt/gt0 sehingga tampil "—". */
+static void tes_gpu_power_dan_kartu_kedua(void)
+{
+    const char *akar = "/tmp/kaba-uji-sys2";
+    char perintah[700], jalur[720];
+    snprintf(perintah, sizeof perintah,
+             "rm -rf %s && mkdir -p %s/class/drm/card0/device %s/class/drm/card1/"
+             "device/power %s/class/drm/driver0 %s/class/drm/driver1",
+             akar, akar, akar, akar, akar);
+    if (system(perintah) != 0) {
+        printf("  (pohon sysfs tiruan gagal dibuat, uji dilewati)\n");
+        return;
+    }
+    /* card0: tanpa driver (mis. platform/framebuffer), card1: punya driver */
+    snprintf(jalur, sizeof jalur, "%s/class/drm/card0/device/vendor", akar);
+    tulis_berkas(jalur, "0x1234\n");
+    snprintf(jalur, sizeof jalur, "%s/class/drm/card1/device/vendor", akar);
+    tulis_berkas(jalur, "0x8086\n");
+    snprintf(jalur, sizeof jalur, "%s/class/drm/card1/device/product_name", akar);
+    tulis_berkas(jalur, "Intel(R) HD Graphics 620\n");
+    (void)system("ln -sfn /tmp/kaba-uji-sys2/class/drm/driver1 "
+                 "/tmp/kaba-uji-sys2/class/drm/card1/device/driver");
+    /* frekuensi & RC6 hanya ada di power/ */
+    snprintf(jalur, sizeof jalur, "%s/class/drm/card1/device/power/"
+                                  "rps_cur_freq_mhz", akar);
+    tulis_berkas(jalur, "600\n");
+    snprintf(jalur, sizeof jalur, "%s/class/drm/card1/device/power/"
+                                  "rps_max_freq_mhz", akar);
+    tulis_berkas(jalur, "1000\n");
+    snprintf(jalur, sizeof jalur, "%s/class/drm/card1/device/power/"
+                                  "rc6_residency_ms", akar);
+    tulis_berkas(jalur, "9000\n");
+
+    setenv("KABATASK_SYS", akar, 1);
+    setenv("KABATASK_DRM", "/tmp/kaba-uji-sys2/class/drm", 1);
+
+    struct pk_gpuinfo g;
+    pk_read_gpuinfo(&g);
+    PERIKSA(g.ada == 1, "kartu ditemukan");
+    PERIKSA(strcmp(g.vendor, "Intel") == 0,
+            "kartu ber-driver diutamakan, bukan card0 (%s)", g.vendor);
+    PERIKSA(g.kini_mhz == 600 && g.maks_mhz == 1000,
+            "frekuensi dibaca dari power/ (%d/%d MHz)", g.kini_mhz, g.maks_mhz);
+    PERIKSA(g.rc6_ms == 9000, "RC6 dibaca dari power/ (%ld ms)", g.rc6_ms);
+
+    unsetenv("KABATASK_SYS");
+    unsetenv("KABATASK_DRM");
+}
+
 int main(void)
 {
     printf("KabaTask-C — tes sampler /proc\n");
@@ -330,6 +381,7 @@ int main(void)
     tes_perangkat_dan_gpu();
     tes_waktu_aktif_disk();
     tes_gpu_jalur_lain();
+    tes_gpu_power_dan_kartu_kedua();
 
     printf("\n");
     if (gagal) {
