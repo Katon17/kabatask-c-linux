@@ -17,6 +17,8 @@ CFLAGS    += -Isrc
 LDFLAGS   ?=
 
 # Tk/Tcl: coba pkg-config dulu, kalau tidak ada pakai jalur manual
+# Shim: src/shim.c menyediakan fmod sendiri supaya biner tidak menuntut glibc 2.38
+SHIM      := src/shim.c
 TCL_INC   := $(shell pkg-config --cflags tcl 2>/dev/null || echo -I/usr/include/tcl8.6)
 TCL_LIB   := $(shell pkg-config --libs tk 2>/dev/null || echo -ltk8.6 -ltcl8.6 -lX11)
 

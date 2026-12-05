@@ -19,7 +19,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+
+/* fmod disebut di sini hanya untuk mencegah GCC memanggil versi glibc 2.38
+ * lewat ekspansi __builtin_fmod; cukup andalkan implementasi libm lama. */
+double fmod(double, double);
 #include <unistd.h>
+
+#ifndef PK_VERSI
+#define PK_VERSI "1.0.0-m1"
+#endif
 
 /* RSS proses ini dalam KiB, dibaca dari /proc/self/status */
 static long rss_kb(void)
@@ -100,8 +108,15 @@ int main(int argc, char **argv)
         total += baca_proc_sekali();
     double t_b = now_ms();
 
-    /* ---- 4. laporkan ---- */
+    /* ---- 4. laporkan (hanya kalau diminta) ---- */
     long kb = rss_kb();
+    int mau_ukur = 0;
+    for (int i = 1; i < argc; i++)
+        if (strcmp(argv[i], "--ukur") == 0 || strcmp(argv[i], "--ukur-saja") == 0)
+            mau_ukur = 1;
+    if (!mau_ukur) {
+        Tcl_Eval(interp, "wm title . {KabaTask-C}");
+    } else {
     printf("waktu start Tcl+Tk      : %6.1f ms\n", t_tk - t0);
     printf("bangun UI (200 baris)   : %6.1f ms\n", t_ui - t_tk);
     printf("total sampai UI tampil  : %6.1f ms\n", t_ui - t0);
@@ -109,13 +124,39 @@ int main(int argc, char **argv)
            t_b - t_a, (t_b - t_a) / (200.0 * 20.0));
     printf("RSS biner C             : %6ld KiB (%.1f MiB)\n", kb, kb / 1024.0);
     printf("pembacaan /proc berhasil: %d dari 4000\n", total);
-
-    /* tanpa mainloop: keluar segera supaya bisa dijalankan di CI */
-    if (argc > 1 && strcmp(argv[1], "--tetap") == 0) {
-        printf("\n(nilai --tetap: menjalankan mainloop, tekan Ctrl-C untuk keluar)\n");
-        fflush(stdout);
-        Tcl_Eval(interp, "vwait ::selesai");
     }
+
+    /* Jendela HARUS tetap terbuka. Statistik hanya dicetak kalau diminta
+     * lewat --ukur, supaya peluncuran normal (menu/.desktop) membuka jendela
+     * seperti aplikasi biasa, bukan keluar seketika.
+     *
+     *   kabatask-c           -> buka jendela
+     *   kabatask-c --ukur    -> cetak statistik lalu buka jendela
+     *   kabatask-c --ukur-saja -> cetak statistik lalu keluar (untuk CI)
+     */
+    int ukur = 0, keluar_segera = 0;
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--ukur") == 0)
+            ukur = 1;
+        else if (strcmp(argv[i], "--ukur-saja") == 0) {
+            ukur = 1;
+            keluar_segera = 1;
+        }
+    }
+    if (!ukur) {
+        printf("KabaTask-C %s (prototipe)\n", PK_VERSI);
+        printf("Buka jendela. Tutup jendela untuk keluar.\n");
+    }
+    fflush(stdout);
+
+    if (keluar_segera) {
+        Tcl_DeleteInterp(interp);
+        return 0;
+    }
+
+    /* mainloop sungguhan: jendela menunggu sampai ditutup pengguna */
+    Tcl_Eval(interp, "wm protocol . WM_DELETE_WINDOW {set ::selesai 1}");
+    Tcl_Eval(interp, "vwait ::selesai");
     Tcl_DeleteInterp(interp);
     return 0;
 }
