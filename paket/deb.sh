@@ -92,30 +92,30 @@ Type=Application
 Name=KabaTask-C
 Comment=Task manager super ringan (C + Tk)
 Exec=kabatask-c
-Icon=kabatask
+Icon=kabatask-c
 Terminal=false
 Categories=System;Monitor;
 Keywords=task;manager;processes;memory;cpu;
 EOF
 
-# ikon diambil dari repo Python kalau ada
+# --- ikon ---------------------------------------------------------------
+# Dulu hanya SATU ukuran yang disalin (16x16 — hasil "break" setelah berkas
+# pertama ditemukan), sehingga ikon besar di menu aplikasi tampak pecah/blur.
+# Sekarang SETIAP ukuran ikut, dan nama berkasnya sama dengan Icon= di
+# .desktop (kabatask-c) supaya XFCE bisa memasangkannya.
 for ukuran in 16 22 24 32 48 64 128 256 512; do
-    SRC="$HERE/../kabatask-repo/pkg/ikon/$ukuran.png"
-    [ -f "$SRC" ] || SRC="$HERE/../kabatask-repo/docs/screenshots/ikon-512.png"
+    SRC="$HERE/ikon/kabatask-${ukuran}.png"
     if [ -f "$SRC" ]; then
         mkdir -p "$AKAR/usr/share/icons/hicolor/${ukuran}x${ukuran}/apps"
-        cp "$SRC" "$AKAR/usr/share/icons/hicolor/${ukuran}x${ukuran}/apps/kabatask.png"
-        break
+        cp "$SRC" "$AKAR/usr/share/icons/hicolor/${ukuran}x${ukuran}/apps/kabatask-c.png"
     fi
 done
 
-# --- izin GPU (CAP_PERFMON) ----------------------------------------------
-# Tanpa izin ini KabaTask-C tetap jalan; hanya angka pemakaian GPU yang
-# memakai perkiraan (RC6 / frekuensi). Skrip ini memberi izin SESEMPIT mungkin:
-# capability menempel pada satu berkas, bukan sysctl global.
-mkdir -p "$AKAR/usr/lib/kabatask-c" "$AKAR/usr/sbin"
-cp "$HERE/paket/kabatask-perf" "$AKAR/usr/sbin/kabatask-perf"
-chmod 755 "$AKAR/usr/sbin/kabatask-perf"
+# Ikon utama untuk paket (dipakai sebagian alat, mis. AppStream/GDebi)
+if [ -f "$HERE/ikon/kabatask-256.png" ]; then
+    mkdir -p "$AKAR/usr/share/pixmaps"
+    cp "$HERE/ikon/kabatask-256.png" "$AKAR/usr/share/pixmaps/kabatask-c.png"
+fi
 
 cp "$HERE/README.md" "$AKAR/usr/share/doc/kabatask-c/README.md" 2>/dev/null || true
 cp "$HERE/VERSION" "$AKAR/usr/share/doc/kabatask-c/VERSION" 2>/dev/null || true

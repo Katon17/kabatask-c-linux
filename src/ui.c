@@ -26,6 +26,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <sys/select.h>
 #include <time.h>
 
@@ -427,6 +428,35 @@ static void bangun(struct pk_ui *ui)
     ps_awal(&p);
 
     ps_tambah(&p, "wm title . {KabaTask-C};");
+    {
+        /* Ikon jendela (taskbar / Alt-Tab). Dulu tidak ada sama sekali, sehingga
+         * XFCE menampilkan ikon bawaan Tk yang tidak ada hubungannya dengan
+         * KabaTask-C. Sumbernya: PNG yang dibawa paket, atau berkas di folder
+         * ikon repo saat dijalankan dari pohon sumber. Kalau tidak ada, jendela
+         * tetap jalan tanpa ikon — bukan alasan untuk gagal. */
+        const char *calon[] = {
+            "/usr/share/icons/hicolor/128x128/apps/kabatask-c.png",
+            "/usr/share/icons/hicolor/64x64/apps/kabatask-c.png",
+            "ikon/kabatask-64.png",
+            "../ikon/kabatask-64.png",
+            "/usr/share/icons/hicolor/128x128/apps/kabatask.png",
+            NULL};
+        const char *pakai = NULL;
+        for (int k = 0; calon[k] && !pakai; k++)
+            if (access(calon[k], R_OK) == 0)
+                pakai = calon[k];
+        if (pakai) {
+            char aman[300];
+            tk_aman(pakai, aman, sizeof aman);
+            ps_tambah(&p, "catch {image create photo ::ikon_app -file {%s}};", aman);
+            /* -default: berlaku juga untuk toplevel lain (dialog), sehingga
+             * taskbar/Alt-Tab selalu memakai ikon ini, bukan ikon bawaan Tk. */
+            ps_tambah(&p, "catch {wm iconphoto . -default ::ikon_app};");
+            /* nama ikon untuk window manager; pasangan WM_CLASS diatur lewat
+             * argv[0]/kelas aplikasi oleh X, bukan perintah Tcl */
+            ps_tambah(&p, "catch {wm iconname . {KabaTask-C}};");
+        }
+    }
     {
         /* Ukuran bawaan 1060x680; KABATASK_UKURAN="1366x720" dipakai skrip uji
          * untuk meniru layar pengguna (mis. 1366x768). */
