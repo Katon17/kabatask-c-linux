@@ -20,6 +20,19 @@
 #include <time.h>
 #include <unistd.h>
 
+
+/* system() ditandai warn_unused_result pada glibc dengan _FORTIFY_SOURCE
+ * (bawaan Ubuntu), sehingga (void)system(...) tetap dianggap galat dengan
+ * -Werror. Pembungkus ini MEMERIKSA hasilnya dan melaporkan kegagalan —
+ * bukan sekadar membuang nilai kembalian. */
+static int jalankan(const char *perintah)
+{
+    int rc = system(perintah);
+    if (rc != 0)
+        printf("  (perintah gagal, kode %d: %s)\n", rc, perintah);
+    return rc;
+}
+
 static int gagal = 0;
 static int lulus = 0;
 
@@ -271,7 +284,7 @@ static void tes_gpu_jalur_lain(void)
              "rm -rf %s && mkdir -p %s/class/drm/card0/device/gt/gt0 "
              "%s/bus/event_source/devices/i915/events %s/class/drm/driver-i915",
              akar, akar, akar, akar);
-    if (system(perintah) != 0) {
+    if (jalankan(perintah) != 0) {
         printf("  (pohon sysfs tiruan gagal dibuat, uji GPU dilewati)\n");
         return;
     }
@@ -281,7 +294,7 @@ static void tes_gpu_jalur_lain(void)
     snprintf(jalur, sizeof jalur, "%s/class/drm/card0/device/product_name", akar);
     tulis_berkas(jalur, "Intel(R) HD Graphics 620\n");
     snprintf(jalur, sizeof jalur, "%s/class/drm/card0/device/driver", akar);
-    (void)system("ln -sfn /tmp/kaba-uji-sys/class/drm/driver-i915 "
+    jalankan("ln -sfn /tmp/kaba-uji-sys/class/drm/driver-i915 "
                  "/tmp/kaba-uji-sys/class/drm/card0/device/driver");
     snprintf(jalur, sizeof jalur, "%s/class/drm/card0/device/gt/gt0/"
                                   "rps_cur_freq_mhz", akar);
@@ -328,7 +341,7 @@ static void tes_gpu_power_dan_kartu_kedua(void)
              "rm -rf %s && mkdir -p %s/class/drm/card0/device %s/class/drm/card1/"
              "device/power %s/class/drm/driver0 %s/class/drm/driver1",
              akar, akar, akar, akar, akar);
-    if (system(perintah) != 0) {
+    if (jalankan(perintah) != 0) {
         printf("  (pohon sysfs tiruan gagal dibuat, uji dilewati)\n");
         return;
     }
@@ -339,7 +352,7 @@ static void tes_gpu_power_dan_kartu_kedua(void)
     tulis_berkas(jalur, "0x8086\n");
     snprintf(jalur, sizeof jalur, "%s/class/drm/card1/device/product_name", akar);
     tulis_berkas(jalur, "Intel(R) HD Graphics 620\n");
-    (void)system("ln -sfn /tmp/kaba-uji-sys2/class/drm/driver1 "
+    jalankan("ln -sfn /tmp/kaba-uji-sys2/class/drm/driver1 "
                  "/tmp/kaba-uji-sys2/class/drm/card1/device/driver");
     /* frekuensi & RC6 hanya ada di power/ */
     snprintf(jalur, sizeof jalur, "%s/class/drm/card1/device/power/"
@@ -382,7 +395,7 @@ static void tes_gpu_struktur_laptop_pengguna(void)
              "%s/class/drm/card1/device %s/class/drm/card0/gt "
              "%s/bus/event_source/devices/i915/events %s/drv",
              akar, akar, akar, akar, akar, akar);
-    if (system(perintah) != 0) {
+    if (jalankan(perintah) != 0) {
         printf("  (pohon sysfs tiruan gagal dibuat, uji dilewati)\n");
         return;
     }
@@ -393,9 +406,9 @@ static void tes_gpu_struktur_laptop_pengguna(void)
     snprintf(jalur, sizeof jalur, "%s/class/drm/card1/device/product_name", akar);
     tulis_berkas(jalur, "Intel(R) HD Graphics 620\n");
     /* kedua kartu punya driver: kartu pertama (card0) yang dipilih */
-    (void)system("ln -sfn /tmp/kaba-uji-sys3/drv "
+    jalankan("ln -sfn /tmp/kaba-uji-sys3/drv "
                  "/tmp/kaba-uji-sys3/class/drm/card0/device/driver");
-    (void)system("ln -sfn /tmp/kaba-uji-sys3/drv "
+    jalankan("ln -sfn /tmp/kaba-uji-sys3/drv "
                  "/tmp/kaba-uji-sys3/class/drm/card1/device/driver");
     /* berkas RPS/RC6 hanya di card0/gt/ — BUKAN di device/gt */
     snprintf(jalur, sizeof jalur, "%s/class/drm/card0/gt/rps_cur_freq_mhz", akar);

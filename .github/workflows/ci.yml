@@ -29,6 +29,14 @@ jobs:
       - name: Build biner (peringatan dianggap galat)
         run: make CFLAGS="-O2 -std=c11 -Wall -Wextra -Werror -Isrc"
 
+      - name: Build dengan fortify (seperti Ubuntu bawaan)
+        run: |
+          # Ubuntu mengaktifkan _FORTIFY_SOURCE, yang menambahkan atribut
+          # warn_unused_result pada system() dan lain-lain. Sandbox Debian tanpa
+          # fortify, jadi langkah ini yang menangkap perbedaan tersebut lebih awal.
+          make bersih
+          make CFLAGS="-O2 -std=c11 -Wall -Wextra -Werror -Isrc -D_FORTIFY_SOURCE=3"
+
       - name: Tes sampler /proc + model
         run: make test
 
