@@ -1,96 +1,297 @@
 # KabaTask-C
 
-Versi C dari [KabaTask](https://github.com/Katon17/kabatask) — task manager super
-ringan untuk laptop tua, **tanpa Python**.
+![KabaTask-C — halaman Proses](docs/proses.png)
 
-Dibangun dengan **C11 + Tk (dilink statis)**. Tidak perlu `python3`, tidak perlu
-`python3-tk`, tidak perlu GTK. Satu berkas biner, langsung jalan.
+Task manager untuk Linux yang **sangat ringan**, ditulis dengan **C11 + Tk
+(dilink statis)**. Tanpa Python, tanpa GTK, tanpa Electron. Satu berkas biner,
+langsung jalan — dibuat untuk laptop tua yang masih dipakai sehari-hari.
 
-> **Status: M3 selesai** — tampilan disusun seperti Windows 11 Task Manager:
-> sidebar kiri (Proses / Kinerja / Tentang), kartu ringkasan CPU·Memori·Disk·
-> Jaringan, tabel proses dengan nomor PID, halaman Kinerja bergrafik, dan
-> halaman Tentang dengan kredit + tautan donasi.
->
-> **M2** — tabel proses menampilkan **proses sungguhan**
-> dari `/proc` (bukan data tiruan), dikelompokkan per aplikasi, dengan kotak
-> cari, tombol jeda, dan pergantian bahasa ID/EN tanpa restart. Versi Python
-> tetap menjadi versi stabil sampai M3 (halaman performa) selesai.
+Tampilan dan susunannya mengikuti Windows 11 Task Manager: sidebar
+Proses / Kinerja / Tentang, kartu ringkasan, tabel proses, dan grafik 60 detik.
+
+| | |
+|---|---|
+| **Versi** | `1.0.0-m21` |
+| **Lisensi** | MIT |
+| **Bahasa** | C11 (tanpa pustaka pihak ketiga) |
+| **Dependensi runtime** | `libc6`, `libfreetype6`, `libfontconfig1`, `libx11-6` — itu saja |
+| **RSS saat UI tampil** | 12,2–12,9 MiB (tergantung mesin) |
+| **Waktu sampai UI tampil** | 35–58 ms (tergantung mesin) |
+| **Diuji pada** | Linux Mint 22.3 XFCE (ThinkPad X270), Debian 13, Ubuntu 22.04+ |
 
 ---
 
-## Kenapa ada dua versi
+## Daftar isi
 
-Banyak pengguna Linux menghindari aplikasi Python karena harus memasang
-`python3` dan `python3-tk`. KabaTask-C menghilangkan kebutuhan itu sama sekali.
+- [Pasang](#pasang)
+- [Pemakaian](#pemakaian)
+- [Tangkapan layar](#tangkapan-layar)
+- [Mengapa versi C](#mengapa-versi-c)
+- [Halaman Kinerja dan kejujuran angka](#halaman-kinerja-dan-kejujuran-angka)
+- [Pintasan dan menu](#pintasan-dan-menu)
+- [Bangun dari sumber](#bangun-dari-sumber)
+- [Isi repo](#isi-repo)
+- [Rumus CPU](#rumus-cpu)
+- [Catatan kompatibilitas](#catatan-kompatibilitas)
+- [Pemecahan masalah](#pemecahan-masalah)
+- [Peta jalan](#peta-jalan)
+- [Lisensi dan kredit](#lisensi-dan-kredit)
+
+---
+
+## Pasang
+
+Unduh `kabatask-c_1.0.0-m21_amd64.deb` dari halaman
+[Releases](https://github.com/Katon17/kabatask-c/releases), lalu **klik dua kali**
+(GDebi) atau:
+
+```bash
+sudo apt install ./kabatask-c_1.0.0-m21_amd64.deb
+```
+
+Periksa:
+
+```bash
+kabatask-c --versi       # KabaTask-C 1.0.0-m21
+kabatask-c --periksa     # keadaan pembacaan /proc dan /sys, tanpa membuka jendela
+```
+
+### Sesudah pasang, sekali saja
+
+```bash
+kabatask-shortcut status     # lihat apa yang terpasang (tidak mengubah)
+kabatask-shortcut pasang     # entri menu + pintasan Desktop + panel + Ctrl+Shift+Esc
+xfce4-panel -r               # muat ulang panel supaya ikon terbarui
+```
+
+Kalau sebelumnya kamu memakai KabaTask versi Python, lihat
+[Pintasan dan menu](#pintasan-dan-menu).
+
+### Bongkar pasang
+
+```bash
+sudo apt remove kabatask-c
+```
+
+Tidak ada skrip `postinst`/`preinst` sama sekali — paket ini hanya menaruh berkas.
+Alasannya: sebagian mesin tua menggantung lama saat menjalankan trigger ikon, dan
+skrip pasca-pasang membuat GDebi tampak macet.
+
+---
+
+## Pemakaian
+
+```bash
+kabatask-c                    # buka jendela
+kabatask-c --periksa          # cetak keadaan pembacaan lalu keluar
+kabatask-c --ukur             # cetak statistik lalu buka jendela
+kabatask-c --ukur-saja        # cetak statistik lalu keluar (untuk CI)
+kabatask-c --versi            # cetak versi
+```
+
+Di dalam aplikasi:
+
+| Tombol | Arti |
+|---|---|
+| Kotak cari | saring berdasarkan nama atau PID |
+| **Jeda** | hentikan pembaruan tabel (supaya angka tidak bergerak saat dibaca) |
+| **ID / EN** | ganti bahasa tanpa restart |
+| **Akhiri tugas** | SIGTERM ke proses terpilih, dengan konfirmasi; menolak PID 1 dan dirinya sendiri |
+| Klik kartu di Kinerja | ganti panel kanan: CPU · Memori · Disk · Jaringan · GPU |
+
+Skala CPU: **100 % = seluruh mesin**, sama seperti `top` dan Manager Tugas XFCE.
+Satu core penuh pada mesin 4 thread tampil **25 %**.
+
+---
+
+## Tangkapan layar
+
+| Proses | Kinerja |
+|---|---|
+| ![Proses](docs/proses.png) | ![Kinerja](docs/kinerja.png) |
+
+| Tentang | GPU (tanpa izin perf) |
+|---|---|
+| ![Tentang](docs/tentang.png) | ![GPU](docs/gpu.png) |
+
+---
+
+## Mengapa versi C
+
+Banyak pengguna Linux menghindari aplikasi Python karena harus memasang `python3`
+dan `python3-tk`. KabaTask-C menghilangkan kebutuhan itu sepenuhnya.
 
 | | KabaTask (Python) | **KabaTask-C** |
 |---|---|---|
 | Dependensi paket | `python3 (>= 3.8)`, `python3-tk` | `libc6`, `libfreetype6`, `libfontconfig1`, `libx11-6` |
 | `python3` diperlukan? | ya | **tidak** |
-| RSS saat UI tampil | 20,9 MiB | **12,2 MiB** |
-| Waktu sampai UI tampil | 70,9 ms | **34,6 ms** |
+| RSS saat UI tampil | 20,9 MiB | **12,2–12,9 MiB** |
+| Waktu sampai UI tampil | 70,9 ms | **34,6–57,6 ms** |
 | Baca `/proc` per proses | 0,012 ms | **0,004 ms** |
-| Ukuran `.deb` | 100 KB | 1,72 MB |
 
-Angka di atas hasil ukur nyata pada satu mesin yang sama dengan UI identik
-(`ttk::treeview`, 200 baris). Rinciannya ada di [HASIL-UKUR.md](HASIL-UKUR.md).
+Angka di atas hasil ukur pada satu mesin yang sama dengan UI identik
+(`ttk::treeview`, 200 baris). Rinciannya di [HASIL-UKUR.md](HASIL-UKUR.md).
 
-Kedua versi **hidup berdampingan**: paketnya berbeda (`kabatask` vs
-`kabatask-c`), perintahnya berbeda, dan bisa dipasang bersamaan.
+Kedua versi **bisa hidup berdampingan**: paketnya berbeda (`kabatask` vs
+`kabatask-c`). Sejak m20 paket C menyatakan `Replaces:`/`Conflicts: kabatask`
+karena biner tujuannya sama (`/usr/bin/kabatask-c`) — memasang versi C akan
+menggantikan versi Python dengan bersih, bukan berhenti dengan pesan "mencoba
+menimpa berkas milik paket lain".
 
 ---
 
-## Bangun
+## Halaman Kinerja dan kejujuran angka
+
+Bagian ini menjelaskan aturan yang dipegang proyek ini: **setiap angka harus
+punya sumber, dan perkiraan harus disebut perkiraan.**
+
+### CPU, memori, disk, jaringan
+
+Dibaca langsung dari `/proc/stat`, `/proc/meminfo`, `/proc/diskstats`, dan
+`/proc/net/dev`. Sampel dengan jeda < 0,2 detik diabaikan supaya grafik tidak
+melompat 0 → 50 % → 0 % hanya karena pembulatan.
+
+### GPU — empat jalur baca, berurutan
+
+Pemakaian GPU bukan angka tunggal di Linux; tergantung driver dan kernel. Karena
+itu KabaTask-C mencoba empat jalur, dan **menuliskan jalur mana yang dipakai** di
+judul kotak dan baris Catatan:
+
+| Urutan | Sumber | Butuh izin? | Ditulis sebagai |
+|---|---|---|---|
+| 1 | `gt_busy` / `gt_busy_percent` di sysfs | tidak | `· gt_busy (sysfs)` |
+| 2 | i915 PMU lewat `perf_event_open` | **ya** (`perf_event_paranoid <= 0`) | `· PMU i915 (perf)` |
+| 3 | RC6 residency (persentase waktu GPU bangun) | tidak | `· RC6 residency (sysfs)` |
+| 4 | frekuensi GPU saat ini vs maksimum | tidak | `· perkiraan frekuensi` |
+
+Jalur 1–3 membaca data nyata. Jalur 4 adalah **perkiraan**, dan itu dikatakan
+terang-terangan di panel — bukan disamarkan sebagai angka pasti.
+
+Pembacaan sysfs **tidak menebak lokasi berkas**: semua `cardN` di
+`/sys/class/drm` ditelusuri (`gt/`, `gt/gt0/`, `power/`, `device/gt/`,
+`device/gt/gt0/`), dan berkas dikenali dari **pola nama** (`*freq*cur*`,
+`*freq*max*`, `*rc6*residency*`). Ini muncul karena satu laptop nyata punya nama
+kartu di `card1` tetapi berkas `gt/` di `card0`.
+
+> **Catatan penting soal izin.** Event engine i915 adalah event **seluruh sistem**,
+> jadi kernel hanya membukanya pada `perf_event_paranoid <= 0`. `setcap
+> cap_perfmon+ep` **tidak menolong** di Ubuntu/Mint kernel 6.8 — patch Ubuntu di
+> sana hanya menerima `CAP_SYS_ADMIN` (Launchpad #2131046). Karena itu jalur
+> utama proyek ini adalah RC6 + frekuensi yang **tidak butuh izin apa pun**, dan
+> angka perf hanya bonus kalau kamu memilih membukanya:
+
+```bash
+kabatask-perf status          # periksa, tidak mengubah apa pun
+sudo kabatask-perf sysctl-0   # paranoid = 0 (SELURUH SISTEM), minta konfirmasi
+sudo kabatask-perf sysctl-batal   # kembalikan nilai asal
+```
+
+### Batasan lain yang diakui
+
+- **Memori per proses** memakai PSS (`/proc/PID/smaps_rollup`) bila tersedia,
+  karena RSS menjumlahkan halaman bersama berkali-kali. PSS selalu ≤ RSS.
+- **Proses milik pengguna lain**: `/proc/PID/io` dan sebagian `smaps_rollup` tidak
+  terbaca tanpa hak istimewa; aplikasi menampilkan apa yang terbaca, bukan nol.
+- **Grafik tidak pernah digambar dari data kosong.** Kalau belum ada lalu lintas,
+  panel menulis keterangan alasannya.
+
+---
+
+## Pintasan dan menu
+
+Versi Python dan versi C memakai nama perintah berbeda (`kabatask` vs
+`kabatask-c`), jadi pintasan lama akan menunjuk berkas yang sudah tidak ada.
+`kabatask-shortcut` membereskan empat tempat sekaligus, **tanpa sudo**
+(semuanya di folder pengguna):
+
+```bash
+kabatask-shortcut status      # periksa semua, tidak mengubah
+kabatask-shortcut pasang      # perbaiki semuanya
+kabatask-shortcut tuts        # hanya pintasan papan tuts (Ctrl+Shift+Esc)
+kabatask-shortcut bersihkan   # buang sisa entri versi Python
+```
+
+| Tempat | Ditangani bagaimana |
+|---|---|
+| `~/.local/share/applications/kabatask-c.desktop` | dibuat (menang atas entri sistem bernama sama) |
+| `~/Desktop/kabatask-c.desktop` | dibuat bila folder Desktop ada |
+| `~/.config/xfce4/panel/launcher-*/…desktop` | ditimpa di tempat, susunan panel tidak berubah |
+| xfconf `xfce4-keyboard-shortcuts` | `/commands/custom/<Primary><Shift>Escape` diarahkan ke `kabatask-c` |
+| entri versi Python yang Exec-nya sudah hilang | dihapus |
+
+Setiap berkas yang ditimpa disalin dulu ke `namaberkas.bak`.
+
+**Kenapa perlu alat terpisah untuk papan tuts?** Karena `Ctrl+Shift+Esc` di XFCE
+tidak disimpan di berkas `.desktop`, melainkan di kanal xfconf
+`xfce4-keyboard-shortcuts` sebagai perintah shell. Mengganti menu saja tidak
+menyembuhkannya, dan menekan tombol itu memunculkan:
+
+```
+Failed to execute child process "kabatask" (No such file or directory)
+```
+
+---
+
+## Bangun dari sumber
 
 ```bash
 sudo apt install build-essential libtcl8.6 libtk8.6 libx11-dev \
                  libxft-dev libfontconfig1-dev xvfb
 
-make            # bangun tes + pembanding
+make            # biner rilis + tes + pembanding
 make test       # 68 asersi, tanpa GUI
-make banding    # bandingkan sampler C dengan versi Python
-make asan       # tes dengan AddressSanitizer + UBSan
-make deb        # bungkus .deb (Tk statis, dependensi minimal)
+make asan       # AddressSanitizer + UBSan, harus bersih
+make deb        # bungkus .deb (Tk dilink statis)
+
+# uji antarmuka butuh layar
+Xvfb :99 -screen 0 1280x800x24 &
+DISPLAY=:99 make uji-ui
 ```
 
-Biner rilis:
+Biner rilis (`make` menyusun perintah ini):
 
 ```bash
-mkdir -p bin
-gcc -O2 -std=c11 -o bin/kabatask-c prototipe.c \
-    -I/usr/include/tcl8.6 \
+gcc -O2 -std=c11 -Wall -Wextra -Werror -Isrc -I/usr/include/tcl8.6 \
+    -DKABATASK_VERSI='"1.0.0-m21"' \
+    -o bin/kabatask-c src/main.c src/ui.c src/tkwrap.c src/model.c \
+                      src/proc.c src/shim.c \
     -Wl,-Bstatic -ltk8.6 -ltcl8.6 -Wl,-Bdynamic \
     -lXft -lfontconfig -lX11 -lXss -lXext -lz -lm -ldl -lpthread
+
 ldd bin/kabatask-c | grep -E 'libtk|libtcl'   # harus kosong
 ```
+
+Peringatan diperlakukan sebagai galat (`-Werror`). Kalau kamu menambah kode,
+lihat [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 
 ## Isi repo
 
 ```
-src/proc.c        pembaca /proc: stat, statm, meminfo, smaps_rollup, pemilik proses
-src/proc.h        API + rumus cpu_pct (sama persis dengan versi Python)
-src/model.c       satu detak: baca sistem + proses, hitung CPU %, kelompokkan
-src/model.h       struktur pk_app / pk_grup, kategori sndiri/aplikasi/latar/sistem
-src/ui.c          antarmuka Tk: tema gelap, tabel, cari, jeda, ID/EN, bilah status
-src/ui.h          pk_ui_init / pk_ui_detak / pk_ui_jeda / pk_ui_bebas
-src/tkwrap.c      pembungkus Tcl_Eval supaya galat Tcl tidak mematikan program
-src/main.c        titik masuk: --versi, --ukur, --ukur-saja, detak 1000 ms
-src/shim.c        fmod sendiri → glibc minimum 2.35
-tests/test_proc.c 68 asersi: rumus CPU, parsing nama, PSS <= RSS, scan, perangkat Disk/Jaringan, waktu aktif disk
-tests/banding.c   pembanding keluaran dengan versi Python
-paket/deb.sh      pembungkus .deb dengan dependensi minimal
-HASIL-UKUR.md     semua angka perbandingan Python vs C
-```
-
-### Mode
-
-```bash
-kabatask-c              # buka jendela
-kabatask-c --ukur       # cetak statistik lalu buka jendela
-kabatask-c --ukur-saja  # cetak statistik lalu keluar (untuk CI)
-kabatask-c --versi      # cetak versi
+src/proc.c          pembaca /proc dan /sys: stat, statm, meminfo, smaps_rollup,
+                    diskstats, net/dev, proses, pemilik, serta sysfs GPU i915
+src/proc.h          API + rumus cpu_pct (sama persis dengan versi Python)
+src/model.c         satu detak: baca sistem + proses, hitung CPU %, kelompokkan
+src/model.h         struktur pk_app / pk_grup, kategori sendiri/aplikasi/latar/sistem
+src/ui.c            antarmuka Tk: tema gelap, tabel, cari, jeda, ID/EN, grafik
+src/ui.h            pk_ui_init / pk_ui_detak / pk_ui_jeda / pk_ui_bebas
+src/tkwrap.c        pembungkus Tcl_Eval supaya galat Tcl tidak mematikan program
+src/main.c          titik masuk: --versi, --periksa, --ukur, --ukur-saja
+src/shim.c          fmod & simbol C23 sendiri → glibc minimum 2.35
+tests/test_proc.c   68 asersi: rumus CPU, parsing nama, PSS ≤ RSS, scan,
+                    perangkat Disk/Jaringan, waktu aktif disk, sysfs GPU
+tests/banding.c     pembanding keluaran dengan versi Python
+paket/deb.sh        pembungkus .deb dengan dependensi minimal
+paket/kabatask-perf     pengelola izin perf (status|sysctl-0|sysctl-batal|hapus)
+paket/kabatask-shortcut pengelola entri menu & pintasan (status|pasang|tuts|bersihkan)
+ikon/               ikon sumber sembilan ukuran (16–512 px)
+docs/               tangkapan layar
+HASIL-UKUR.md       semua angka perbandingan Python vs C
+CHANGELOG.md        riwayat perubahan
+CONTRIBUTING.md     aturan kontribusi
+prototipe.c         biner satu-berkas versi awal (arsip, tidak dipakai)
+prototipe.py        versi Python awal untuk pembanding (arsip)
 ```
 
 ---
@@ -107,89 +308,40 @@ double pk_cpu_pct(unsigned long long ticks_delta, double dt_sec, int ncpu)
 }
 ```
 
-Skala: **100 % = seluruh mesin** (seperti `top` dan Manager Tugas XFCE).
-Proses yang memakai satu core penuh pada mesin 4 thread tampil **25 %**.
-
-
 ---
 
-## Catatan teknis M2
+## Catatan kompatibilitas
 
-**Satu `Tcl_Eval` untuk semua baris.** Mengisi tabel baris demi baris dengan
-`Tcl_Eval` terpisah membuat isi tabel hilang di antara pemanggilan: setiap
-`Tcl_Eval` yang selesai mengembalikan interp ke keadaan "tidak ada perintah
-berjalan", dan Tk membuang hasil sisipan sebelumnya. Karena itu `gambar()`
-menyusun seluruh perintah dalam satu buffer, lalu menjalankannya sekali.
-
-**Halaman memakai grid, bukan place.** Dulu tiap halaman memakai `place`, dan
-`place forget` pada halaman juga menghapus penempatan induknya sehingga seluruh
-area isi ikut menyusut. Sekarang semua halaman berbagi satu sel grid; yang tidak
-aktif di-`grid remove`.
-
-**Satu galat Tcl membatalkan sisa skrip.** Karena seluruh perintah dijalankan
-dalam satu `Tcl_Eval`, satu perintah yang gagal (mis. `grid remove` pada halaman
-yang sudah tidak terkelola) membuat perintah sesudahnya tidak jalan. Semua
-perintah yang boleh gagal dibungkus `catch`.
-
-**Detak 1000 ms.** Sesuai keputusan sebelumnya: tidak ada alasan mempercepat
-detak. Satu detak = satu pembacaan `/proc` (± 0,4 ms untuk 90 proses).
-
-**Angka CPU** memakai skala **100 % = seluruh mesin**, sama dengan versi Python
-dan Manager Tugas XFCE.
-
----
-
-## Catatan kompatibilitas (penting)
+### Tcl/Tk yang dibawa sendiri
 
 Biner membawa **Tcl/Tk statis** versi tertentu. Karena `init.tcl` menuntut versi
-yang sama persis, paket **ikut membawa pustaka skrip** Tcl/Tk ke:
-
-```
-/usr/lib/kabatask-c/tcl8.6/
-/usr/lib/kabatask-c/tk8.6/
-```
-
-Sejak m7 pustaka itu dikemas sebagai **satu berkas**
-`/usr/lib/kabatask-c/skrip.tar.gz` dan dibongkar sendiri oleh biner ke
+yang sama persis, paket ikut membawa pustaka skrip Tcl/Tk ke
+`/usr/lib/kabatask-c/`. Sejak m7 pustaka itu dikemas sebagai **satu berkas**
+`skrip.tar.gz` dan dibongkar sendiri oleh biner ke
 `$XDG_RUNTIME_DIR/kabatask-c-skrip-<uid>/` saat pertama dijalankan. Alasannya:
 pemasang GUI (GDebi, PackageKit) mendaftarkan berkas satu per satu, dan 346
-berkas membuat jendela pemasang tampak macet di mesin tua. Dengan satu berkas,
-pemasangan selesai dalam hitungan detik. Biaya bongkar: **±34 ms** pada
-penggunaan pertama, nol pada berikutnya (ada penanda `.siap`).
+berkas membuat jendela pemasang tampak macet di mesin tua. Biaya bongkar ±34 ms
+pada penggunaan pertama, nol pada berikutnya (ada penanda `.siap`).
 
-Biner mencari pustaka skrip di urutan: `KABATASK_TCL_LIB` → folder bongkaran →
-`/usr/share/tcltk/` milik sistem. Tanpa ini, di Linux Mint 22.3 (Tcl 8.6.14) muncul:
+Tanpa ini, di Linux Mint 22.3 (Tcl 8.6.14) muncul:
 
 ```
 version conflict for package "Tcl": have 8.6.16, need exactly 8.6.14
 ```
 
 Pustaka sengaja **tidak** ditaruh di `/usr/share/tcltk/`, karena folder itu milik
-paket `libtcl8.6` sistem dan dpkg akan menolak:
-
-```
-trying to overwrite '/usr/share/tcltk/tcl8.6/auto.tcl',
-which is also in package libtcl8.6
-```
+paket `libtcl8.6` sistem dan dpkg akan menolak menimpa.
 
 ### glibc
 
-Biner menuntut **glibc >= 2.35** (Ubuntu 22.04 / Mint 21 ke atas). Ada dua
-sumber tuntutan glibc 2.38 yang ditambal sendiri oleh `src/shim.c`:
+Biner menuntut **glibc >= 2.35** (Ubuntu 22.04 / Mint 21 ke atas). `src/shim.c`
+menambal dua sumber tuntutan glibc 2.38:
 
 1. **`fmod`** — dipanggil dari dalam `libtk8.6.a` yang ditautkan statis.
-2. **`__isoc23_sscanf` / `__isoc23_fscanf` / `__isoc23_strtoull` / …** — sejak
-   glibc 2.38, header `<stdio.h>`/`<stdlib.h>` mengarahkan fungsi biasa ke
-   simbol C23 ini. Kode kita memakai `sscanf` dan `strtoull`, jadi tanpa tambalan
-   biner menuntut `GLIBC_2.38` dan **gagal jalan di Ubuntu 22.04 / Mint 21**
-   dengan pesan:
-
-   ```
-   version `GLIBC_2.38' not found
-   ```
-
-Tambalan ini wajib diulang kalau nanti memakai fungsi C23 lain (mis. `printf`
-varian `%b`, `strfromd`). Cara memeriksanya ada di bawah.
+2. **`__isoc23_sscanf` / `__isoc23_strtoull` / …** — sejak glibc 2.38, header
+   mengarahkan fungsi biasa ke simbol C23 ini. Tanpa tambalan, biner menuntut
+   `GLIBC_2.38` dan gagal jalan di Ubuntu 22.04 dengan `version 'GLIBC_2.38'
+   not found`.
 
 Verifikasi:
 
@@ -200,39 +352,110 @@ objdump -T /usr/bin/kabatask-c | grep -oP 'GLIBC_[0-9.]+' | sort -uV | tail -1
 
 ---
 
-## Peta jalan
+## Pemecahan masalah
 
-- [x] **M1** — kerangka + sampler `/proc` (CPU %, memori, PSS), 32 asersi
-- [x] **M2** — tabel proses dari `/proc` + kotak cari + jeda + i18n id/en
-- [x] **M3** — tata letak ala Windows 11: sidebar, kartu ringkasan, halaman
-  Kinerja bergrafik, halaman Tentang
-- [ ] **M4** — rilis otomatis + ikon sempurna
+<details>
+<summary><b>Panel GPU menampilkan "tidak terbaca"</b></summary>
+
+Jalankan:
+
+```bash
+kabatask-c --periksa
+find /sys/class/drm -maxdepth 4 \( -name "*freq*" -o -name "*rc6*" \) 2>/dev/null
+```
+
+Yang perlu dilihat pada `--periksa`:
+
+- `frekuensi kini/maks` — kalau `-1`, berkas sysfs tidak ditemukan (bukan soal izin)
+- `izin perf (errno)` — `0` = benar-benar terbuka; `13` = ditolak kernel; `-1` = berkas event tidak ada
+
+Kalau `errno 13` dan kamu ingin angka perf, baca
+[batasan izin](#gpu--empat-jalur-baca-berurutan) di atas.
+</details>
+
+<details>
+<summary><b>Ikon di taskbar masih ikon bawaan Tk</b></summary>
+
+Periksa kelas jendela:
+
+```bash
+xprop WM_CLASS            # lalu klik jendela KabaTask-C
+```
+
+- `WM_CLASS = "tk", "Tk"` → kamu memakai versi lama (m19 ke bawah)
+- `WM_CLASS = "kabatask-c", "Kabatask-c"` → benar, cocok dengan `StartupWMClass`
+
+Kalau sudah benar tetapi ikon masih lama:
+
+```bash
+sudo gtk-update-icon-cache -f /usr/share/icons/hicolor
+xfce4-panel -r
+```
+</details>
+
+<details>
+<summary><b>Ctrl+Shift+Esc memunculkan "Failed to execute child process kabatask"</b></summary>
+
+```bash
+kabatask-shortcut tuts
+```
+</details>
+
+<details>
+<summary><b>Pemasangan lewat GDebi tampak macet</b></summary>
+
+Tunggu — jangan menghapus `/var/lib/dpkg/lock*`. Berkas kunci itu melindungi
+basis data dpkg; menghapusnya bisa merusak sistem. Kalau benar-benar macet,
+periksa siapa yang memegangnya:
+
+```bash
+sudo fuser -v /var/lib/dpkg/lock-frontend
+```
+</details>
+
+<details>
+<summary><b>"version conflict for package Tcl"</b></summary>
+
+Paket tidak lengkap — `/usr/lib/kabatask-c/skrip.tar.gz` hilang. Pasang ulang:
+
+```bash
+sudo apt install --reinstall ./kabatask-c_1.0.0-m21_amd64.deb
+```
+</details>
 
 ---
 
-## Lisensi
+## Peta jalan
 
-MIT — sama dengan KabaTask.
+- [x] **M1** — kerangka + sampler `/proc` (CPU %, memori, PSS)
+- [x] **M2** — tabel proses dari `/proc` + kotak cari + jeda + i18n ID/EN
+- [x] **M3** — tata letak ala Windows 11: sidebar, kartu ringkasan, Kinerja, Tentang
+- [x] **M4** — halaman Disk/Jaringan bergrafik dengan skala sendiri
+- [x] **M5** — GPU: `gt_busy` → PMU i915 → RC6 → perkiraan frekuensi
+- [x] **M6** — pembacaan sysfs tidak menebak lokasi berkas; errno perf jujur
+- [x] **M7** — ikon sembilan ukuran, `wm iconphoto`, WM_CLASS benar
+- [x] **M8** — pintasan resmi menggantikan versi Python (`kabatask-shortcut`)
+- [ ] **Berikutnya** — rilis otomatis (tag → `.deb` + AppImage), dukungan Wayland
+      bila Tk sudah siap, dan terjemahan bahasa Jawa
+
+---
+
+## Lisensi dan kredit
+
+MIT — lihat [LICENSE](LICENSE). Sama dengan [KabaTask versi Python](https://github.com/Katon17/kabatask).
 
 Dibuat di Semarang oleh **Katon Bagaskoro**, dengan bantuan 19 model AI.
 
-## Riwayat versi / Version history
+Dukung pengembangan: [Saweria](https://saweria.co/kabako) · [Ko-fi](https://ko-fi.com/katonbagaskoro)
+
+---
+
+## Riwayat versi
+
+Tabel m6 → m21 ada di [CHANGELOG.md](CHANGELOG.md). Tiga yang terakhir:
 
 | Versi | Isi |
 | ----- | --- |
 | `1.0.0-m21` | **Pintasan papan tuts ikut diperbaiki.** `Ctrl+Shift+Esc` di XFCE disimpan di kanal xfconf `xfce4-keyboard-shortcuts` (`/commands/custom/<Primary><Shift>Escape`), bukan di berkas `.desktop` — jadi mengganti menu saja tidak menyembuhkannya, dan menekan tombol itu memunculkan *"Failed to execute child process 'kabatask'"*. `kabatask-shortcut` kini membaca kanal itu, menampilkan entri yang masih menunjuk versi Python pada `status`, dan menimpanya pada `pasang` (perintah baru `tuts` untuk hanya itu). Nama tombolnya tidak diubah, hanya perintahnya. |
-| `1.0.0-m20` | **Pintasan resmi menggantikan versi Python.** Tiga bug yang membuat pintasan lama tetap menang: (a) jendela mendaftar sebagai `tk`/`Tk`, bukan `KabaTask-C` — sekarang `argv0` diatur sebelum `Tk_Init`, jadi WM_CLASS = `kabatask-c`/`Kabatask-c`; (b) `.desktop` tidak punya `StartupWMClass`, jadi panel XFCE tidak pernah mencocokkan jendela dengan ikonnya; (c) versi Python dan C memakai biner yang sama-sama `/usr/bin/kabatask-c` tanpa `Replaces/Conflicts`, sehingga dpkg menolak saat keduanya terpasang. Ditambah alat baru **`kabatask-shortcut`** (`status`/`pasang`/`bersihkan`) yang membuat entri menu dan pintasan Desktop tanpa sudo, serta menimpa launcher panel XFCE yang masih menunjuk Python (cadangan `.bak`). |
-| `1.0.0-m19` | **Ikon baru** (garis detak nadi + pinguin Linux) untuk menu aplikasi, taskbar, dan jendela. Dua bug lama ikut diperbaiki: (a) paket `.deb` dulu hanya membawa **satu** ukuran ikon — 16×16, karena perulangan penyalinnya `break` setelah berkas pertama — sehingga ikon besar tampak pecah; sekarang **sembilan** ukuran (16–512) ikut, plus `/usr/share/pixmaps`. (b) `Icon=` di `.desktop` dan nama berkas ikon kini sama (`kabatask-c`), dan jendela memasang ikonnya sendiri lewat `wm iconphoto . -default` — sebelumnya tidak ada sama sekali sehingga XFCE menampilkan ikon bawaan Tk. |
-| `1.0.0-m18` | **Pembacaan GPU tidak lagi menebak lokasi berkas.** Di laptop pengguna (kernel 6.8, nama kartu dari `card1`, berkas i915 di `card0/gt/`), m17 masih menampilkan frekuensi `-1 MHz` dan RC6 `-1 ms` karena hanya menebak beberapa folder tetap. Sekarang berkas `rps_*`/`rc6_*` **dicari sungguhan**: semua `cardN` di telusuri (termasuk `gt/`, `gt/gt0/`, `power/`, `device/gt/`) dan dikenali dari **pola nama**, bukan nama tetap. Sekalian diperbaiki: `--periksa` dulu mencetak `izin perf (errno): 0 (PMU terbuka)` padahal percobaannya bahkan tidak sampai ke `perf_event_open` (gagal saat mencari nama event) — sekarang 0 hanya berarti benar-benar terbuka, `-1` berarti berkas event tidak ada. `perf_event_open` kini mencoba dua bentuk (seluruh sistem `pid=0,cpu=-1` lalu per-CPU `pid=-1,cpu=0`), dan `kabatask-perf sysctl-0` memakai nilai 0 karena event engine i915 adalah event seluruh sistem (paranoid 2 hanya cukup untuk per-proses). |
-| `1.0.0-m17` | **Izin GPU dibuat sesempit mungkin, dan angka tetap ada tanpa izin.** (a) Frekuensi & RC6 kini dicari juga di `<perangkat>/power/` — di kernel 6.8 (Mint 22.3) di situlah `rps_cur_freq_mhz` dan `rc6_residency_ms` berada, sehingga panel GPU tidak lagi kosong. (b) Kartu yang **punya driver** diutamakan, bukan selalu `card0`. (c) PMU i915 dibuka dengan `pid=0, cpu=-1` (seluruh sistem) dan `errno` kegagalannya disimpan, sehingga aplikasi bisa menyarankan tindakan yang tepat. (d) Paket membawa **`kabatask-perf`** yang **memeriksa** keadaan izin tanpa mengubah apa pun secara diam-diam (`status`), dan hanya membuka perf kalau pengguna mengetik `sysctl-2` lalu mengonfirmasi. Catatan penting: `setcap cap_perfmon+ep` **tidak menolong** di kernel Ubuntu/Mint — patch Ubuntu hanya menerima `CAP_SYS_ADMIN` pada `perf_event_paranoid>=3` (bug Ubuntu #2131046). Karena itu jalur utama tetap RC6 + frekuensi yang **tidak butuh izin sama sekali**. |
-| `1.0.0-m16` | **GPU: beda jalur baca, bukan GPU rusak.** Pesan lama "tidak dibuka driver i915" menyesatkan: pada kernel baru angka pemakaian tidak ada di `gt_busy`, tetapi ada di **i915 PMU (perf)** — jalur yang dipakai `intel-gpu-top` — dan di **RC6 residency**. KabaTask-C sekarang mencoba empat jalur berurutan: `gt_busy`/`gt_busy_percent` di sysfs → `perf_event_open` pada PMU i915 (syscall langsung, tanpa libdrm/perf) → RC6 → frekuensi. Sumber angkanya ditulis di judul kotak ("% Pemakaian · RC6 residency") dan di baris Catatan. Diperbaiki juga: folder `gt/` dibaca dari `card0/device/gt` (sebelumnya `card0/gt`, sehingga RC6/frekuensi tidak pernah terbaca), dan `--periksa` kini menampilkan keberadaan PMU, `perf_event_paranoid`, serta RC6. |
-| `1.0.0-m15` | **Halaman Disk, Jaringan, dan GPU tidak lagi kosong.** Dulu ketiganya hanya menaruh dua-tiga baris teks di tengah kanvas sehingga tampak rusak. Sekarang Disk dan Jaringan punya **grafik area 60 detik** dengan skala sendiri (dulu nilai kB/dtk dinormalkan ke 100 sehingga grafik menempel di garis dasar), daftar perangkat nyata (nama + model + total I/O dari `/sys/block` dan `/proc/net/dev`), baris **Waktu aktif** dari `io_ticks` `/proc/diskstats`, dan keterangan jelas kalau memang belum ada lalu lintas. GPU: kalau driver tidak membuka `gt_busy`, pemakaian **diperkirakan dari frekuensi** (ditulis terang-terangan sebagai perkiraan) sehingga grafiknya terisi, dan baris "Pemakaian" tidak lagi berisi "—". Sekalian diperbaiki: `-nan%` pada Waktu aktif (variabel lokal menutupi selang waktu), dan `--periksa` untuk mencetak angka mentah `/proc`/`/sys` saat ada yang mencurigakan. |
-| `1.0.0-m14` | **Penandaan baris bertahan.** Dulu setiap detak (1 detik) tabel dihapus lalu dibangun ulang, dan event `<<TreeviewSelect>>` yang dipicu proses `delete` menimpa pilihan pengguna — akibatnya tanda biru hilang seketika dan tombol **Akhiri tugas** mati lagi. Sekarang pilihan diingat sebagai **PID** (bukan indeks baris, yang berubah tiap detak), event selama penggambaran diabaikan, dan tanda dipasang ulang berdasarkan nomor baris hasil pencocokan PID. Sekalian diperbaiki: baris tabel yang tertimpa perintah `item` untuk baris yang sudah dihapus (sebagian baris tidak pernah muncul). **Angka kartu diperkecil**: persen di kartu mini 10 pt dan angka panel 12 pt (dulu 13 pt sehingga persen terlihat lebih besar daripada judulnya). |
-| `1.0.0-m13` | Keterangan kanan atas mengikuti halaman: CPU → nama prosesor, Memori → memori fisik, Disk → perangkat disk, Jaringan → adapter, GPU → nama kartu (dulu selalu nama CPU sehingga terkesan halamannya tidak berganti). Tombol **Akhiri tugas** dengan konfirmasi, SIGTERM (bukan SIGKILL), menolak PID 1 dan dirinya sendiri; tidak aktif sampai ada baris dipilih. Panel Disk/Jaringan berisi keterangan perangkat, bukan grafik kosong. Label GPU tidak lagi dobel, keterangan kecil di kartu diperkecil dan diredupkan. `tk_aman()` mempertahankan baris baru (dulu diganti `_` sehingga teks berbaris jadi satu baris aneh). |
-| `1.0.0-m12` | Butir sidebar aktif kini biru Windows 11 (dulu perintahnya menunjuk frame, bukan label; gaya `SisiAktif.TLabel` juga salah argumen). Kartu Kinerja berbingkai, menyala saat kursor di atas, dan yang terpilih bertanda biru. Judul halaman mengikuti kartu yang diklik (CPU/Memori/Disk/Jaringan/GPU), bukan selalu "Kinerja". Panel GPU benar-benar dikosongkan untuk jenis lain dan kini membaca `/sys/class/drm` + `hwmon` (driver, kartu, suhu, frekuensi; tanpa dependensi, tanpa memanggil program luar). Baris statistik Memori dipasangkan ulang. Tabel Proses: baris grup kini punya pengguna, status, dan jumlah thread; urutan "paling berat dulu" (CPU lalu memori). |
-| `1.0.0-m11` | Grafik Kinerja tidak lagi menumpuk (perintah `delete semua` salah — Tk membacanya sebagai tag, jadi kanvas tidak pernah dikosongkan; sekarang `delete all`). Lima kartu kiri (CPU · Memori · Disk · Jaringan · GPU) bisa diklik dan mengganti panel kanan, masing-masing dengan warna sendiri. Tombol ID/EN kini mengubah **seluruh** teks: dulu satu perintah Tcl yang gagal membatalkan sisa skrip, sekarang tiap perintah dijalankan sendiri. Halaman GPU menjelaskan keadaannya di dalam panel, tanpa dialog modal. |
-| `1.0.0-m10` | Halaman Kinerja disusun ulang mengikuti Windows 11: empat kartu mini dengan percikan (CPU · Memori · Disk · Jaringan) di kiri, nama prosesor + grafik area 60 detik di kanan, di bawahnya delapan baris statistik (Pemakaian · Kecepatan · Proses · Thread · Inti · Prosesor logis · Uptime · Cache L1/L2/L3). Data CPU kini jujur: sampel dengan jeda < 0,2 s tidak lagi dipakai sehingga grafik tidak melompat 0 → 50 % → 0 %. |
-| `1.0.0-m9` | Nomor versi dinaikkan; pemasangan lewat GDebi tidak lagi tampak macet (6 berkas dalam paket). |
-| `1.0.0-m8` | Skrip Tcl dibongkar ke `$XDG_RUNTIME_DIR` sekali saja; `dpkg -i` selesai dalam 0,1 detik. |
-| `1.0.0-m7` | `tcl8.6` + `tk8.6` dikemas jadi satu `skrip.tar.gz`. |
-| `1.0.0-m6` | `--ukur-saja` dijalankan sebelum `Tk_Init`; postinst dihapus; kompresi `-Zgzip`. |
+| `1.0.0-m20` | **Pintasan resmi menggantikan versi Python.** (a) Jendela mendaftar sebagai `tk`/`Tk`, bukan `KabaTask-C` — sekarang `argv0` diatur sebelum `Tk_Init` sehingga WM_CLASS = `kabatask-c`/`Kabatask-c`; (b) `.desktop` tidak punya `StartupWMClass`; (c) paket tidak menyatakan `Replaces/Conflicts kabatask` padahal biner tujuannya sama. Ditambah alat baru **`kabatask-shortcut`**. |
+| `1.0.0-m19` | **Ikon baru** (detak nadi + pinguin Linux), sembilan ukuran. Dua bug: paket dulu hanya membawa ikon 16×16 (`break` setelah berkas pertama), dan jendela tidak memasang ikon sama sekali. |

@@ -9,6 +9,17 @@
 > Tabel terisi proses nyata dari `/proc`; `make uji-ui` memeriksa 12 hal tanpa
 > manusia. glibc maksimum tetap **2.35**.
 
+> **Ukur ulang M21 (versi rilis sekarang, 1.0.0-m21):** pada mesin uji Debian 13
+> (2 vCPU, Xvfb 1400×900, jendela 1366×768), diukur 3×:
+> RSS **12.828–12.936 KiB (12,5–12,6 MiB)**, `Tcl+Tk` siap **57,6 ms**, 92 proses
+> / 81 grup. Angka RSS hampir sama dengan M3 (12,1–12,2 MiB) — tambahan fitur
+> sejak M3 (GPU, disk, jaringan, ikon, pencarian sysfs) tidak menambah memori
+> berarti. Waktu start lebih besar daripada M3 karena CPU mesin uji lebih lambat;
+> angkanya **bergantung mesin**, jadi di README ditulis sebagai rentang.
+> Biner yang sama diukur dengan `--ukur-saja` (tanpa `Tk_MainLoop`) melaporkan
+> 3,6 MiB — itu angka sebelum jendela benar-benar dipetakan, **bukan** RSS saat
+> UI tampil, dan sengaja tidak dipakai di README.
+
 Dokumen ini berisi **hasil ukur nyata**, bukan perkiraan, untuk menjawab satu
 pertanyaan: *apakah menulis ulang KabaTask dalam C menghilangkan kebutuhan
 dependensi tambahan?*

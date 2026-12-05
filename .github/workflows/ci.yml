@@ -8,7 +8,7 @@ on:
 
 jobs:
   build:
-    name: "Build & tes (gcc)"
+    name: "Build & tes (gcc, Debian)"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -18,7 +18,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
             build-essential libtcl8.6 libtk8.6 libx11-dev \
-            libxft-dev libfontconfig1-dev xvfb
+            libxft-dev libfontconfig1-dev xvfb desktop-file-utils
 
       - name: Build biner (peringatan dianggap galat)
         run: make CFLAGS="-O2 -std=c11 -Wall -Wextra -Werror -Isrc"
@@ -42,6 +42,15 @@ jobs:
           fi
           echo "OK: libtk/libtcl dilink statis"
 
+      - name: Pastikan tidak menuntut glibc > 2.35
+        run: |
+          paling=$(objdump -T bin/kabatask-c | grep -oP 'GLIBC_[0-9.]+' | sort -uV | tail -1)
+          echo "glibc tertinggi: $paling"
+          if [ "$paling" \> "GLIBC_2.35" ]; then
+            echo "::error::Biner menuntut $paling (tambalan src/shim.c mungkin tertinggal)"
+            exit 1
+          fi
+
       - name: Uji antarmuka di X virtual
         run: |
           Xvfb :99 -screen 0 1280x800x24 >/dev/null 2>&1 &
@@ -61,8 +70,58 @@ jobs:
             exit 1
           fi
 
+      - name: WM_CLASS tidak boleh "tk" (panel XFCE perlu nama aplikasi)
+        run: |
+          sudo apt-get install -y --no-install-recommends x11-utils
+          DISPLAY=:99 ./bin/kabatask-c >/dev/null 2>&1 &
+          tidur=0
+          until xdotool search --name KabaTask-C >/dev/null 2>&1 || [ $tidur -gt 5 ]; do
+            sleep 1; tidur=$((tidur+1))
+          done
+          kelas=$(DISPLAY=:99 xprop -name "KabaTask-C" WM_CLASS 2>/dev/null || true)
+          echo "$kelas"
+          case "$kelas" in
+            *'"tk"'*) echo "::error::WM_CLASS masih tk"; exit 1 ;;
+            *kabatask-c*) echo "OK: WM_CLASS berisi kabatask-c" ;;
+            *) echo "::warning::WM_CLASS tidak terbaca (tanpa window manager), dilewati" ;;
+          esac
+
       - name: Bungkus .deb
         run: sh paket/deb.sh "$(cat VERSION)" amd64
+
+      - name: Periksa isi .deb
+        run: |
+          deb=$(ls paket/kabatask-c_*_amd64.deb | head -1)
+          echo "== isi:"; dpkg-deb -c "$deb" | awk '{print $6}' | grep -v '/$'
+          for wajib in ./usr/bin/kabatask-c ./usr/bin/kabatask-shortcut \
+                        ./usr/sbin/kabatask-perf \
+                        ./usr/share/applications/kabatask-c.desktop \
+                        ./usr/share/icons/hicolor/512x512/apps/kabatask-c.png \
+                        ./usr/share/icons/hicolor/16x16/apps/kabatask-c.png \
+                        ./usr/lib/kabatask-c/skrip.tar.gz; do
+            dpkg-deb -c "$deb" | grep -q " $wajib\$" || {
+              echo "::error::$wajib tidak ada di dalam paket"; exit 1; }
+          done
+          echo "OK: semua berkas wajib ada"
+
+      - name: Validasi .desktop
+        run: |
+          dpkg-deb -x paket/kabatask-c_*_amd64.deb /tmp/isi
+          desktop-file-validate /tmp/isi/usr/share/applications/kabatask-c.desktop
+
+      - name: Uji alat kabatask-shortcut (rumah tiruan)
+        run: |
+          export HOME=/tmp/rumah
+          mkdir -p "$HOME/.local/share/applications" "$HOME/Desktop" "$HOME/bin"
+          cp bin/kabatask-c "$HOME/bin/"
+          printf '[Desktop Entry]\nType=Application\nName=KabaTask\nExec=kabatask\nIcon=io.github.kabako.kabatask\n' \
+            > "$HOME/.local/share/applications/kabatask.desktop"
+          PATH="$HOME/bin:/usr/bin:/bin" sh paket/kabatask-shortcut status
+          PATH="$HOME/bin:/usr/bin:/bin" sh paket/kabatask-shortcut pasang
+          test -f "$HOME/.local/share/applications/kabatask-c.desktop"
+          ! test -f "$HOME/.local/share/applications/kabatask.desktop"
+          desktop-file-validate "$HOME/.local/share/applications/kabatask-c.desktop"
+          echo "OK: entri lama dibuang, entri baru sah"
 
       - name: Unggah .deb
         uses: actions/upload-artifact@v4

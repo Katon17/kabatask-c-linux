@@ -6,3 +6,7 @@ prototipe-statis
 paket/akar/
 paket/*.deb
 *.o
+
+# hasil uji / sementara
+*.deb.bak
+akar/

@@ -1,0 +1,66 @@
+name: Laporan bug
+description: Ada yang tidak berfungsi seperti seharusnya
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Terima kasih sudah melapor. **Keluaran terminal jauh lebih berguna
+        daripada kalimat** — tempelkan apa adanya.
+  - type: textarea
+    id: terjadi
+    attributes:
+      label: Apa yang terjadi
+      placeholder: "Panel GPU menulis 'tidak terbaca' padahal intel-gpu-top membaca 30 %"
+    validations:
+      required: true
+  - type: textarea
+    id: harapan
+    attributes:
+      label: Apa yang diharapkan
+    validations:
+      required: true
+  - type: textarea
+    id: ulang
+    attributes:
+      label: Langkah mengulang
+      placeholder: |
+        1. Buka Kinerja
+        2. Klik kartu GPU
+        3. ...
+  - type: textarea
+    id: periksa
+    attributes:
+      label: Keluaran `kabatask-c --periksa` dan `--versi`
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: lingkungan
+    attributes:
+      label: Lingkungan
+      placeholder: |
+        cat /etc/os-release | head -3
+        uname -r
+        echo $XDG_CURRENT_DESKTOP
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: gpu
+    attributes:
+      label: Khusus GPU
+      description: Hanya kalau menyangkut panel GPU
+      placeholder: |
+        kabatask-perf status
+        find /sys/class/drm -maxdepth 4 \( -name "*freq*" -o -name "*rc6*" \) 2>/dev/null
+      render: shell
+  - type: textarea
+    id: pintasan
+    attributes:
+      label: Khusus pintasan / ikon
+      description: Hanya kalau menyangkut menu, taskbar, atau Ctrl+Shift+Esc
+      placeholder: |
+        kabatask-shortcut status
+        xprop WM_CLASS      # lalu klik jendela KabaTask-C
+      render: shell

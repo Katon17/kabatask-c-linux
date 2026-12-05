@@ -1,0 +1,66 @@
+name: Rilis
+
+# Dipicu dengan menggeser tag, mis.: git tag v1.0.0-m21 && git push --tags
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  rilis:
+    name: "Bangun .deb & buat Release"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pasang perkakas
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            build-essential libtcl8.6 libtk8.6 libx11-dev \
+            libxft-dev libfontconfig1-dev xvfb desktop-file-utils
+
+      - name: Uji dulu (jangan merilis yang belum lolos)
+        run: |
+          make
+          make test
+          make asan
+          Xvfb :99 -screen 0 1280x800x24 >/dev/null 2>&1 &
+          sleep 1
+          DISPLAY=:99 make uji-ui
+
+      - name: Bangun .deb
+        run: |
+          make bersih
+          make deb
+          ls -l paket/*.deb
+
+      - name: Catat SHA256
+        run: |
+          cd paket
+          sha256sum kabatask-c_*_amd64.deb > SHA256.txt
+          cat SHA256.txt
+
+      - name: Buat Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "KabaTask-C ${{ github.ref_name }}"
+          body: |
+            Lihat [CHANGELOG.md](CHANGELOG.md) untuk rincian perubahan.
+
+            ## Pasang
+            ```bash
+            sudo apt install ./kabatask-c_*_amd64.deb
+            kabatask-c --periksa
+            kabatask-shortcut pasang     # entri menu + pintasan (tanpa sudo)
+            ```
+
+            Butuh glibc >= 2.35 (Ubuntu 22.04 / Mint 21 ke atas).
+          files: |
+            paket/kabatask-c_*_amd64.deb
+            paket/SHA256.txt
+          fail_on_unmatched_files: true

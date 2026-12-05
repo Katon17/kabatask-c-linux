@@ -1,0 +1,197 @@
+# Riwayat perubahan
+
+Format mengikuti [Keep a Changelog](https://keepachangelog.com/id/1.1.0/);
+versi memakai penomoran `1.0.0-mN` selama masih tahap penyesuaian.
+
+## [1.0.0-m21] — 2026-11-27
+
+### Diperbaiki
+- **`Ctrl+Shift+Esc` masih memanggil `kabatask`** (versi Python) sehingga muncul
+  *"Failed to execute child process 'kabatask' (No such file or directory)"*.
+  Pintasan papan tuts XFCE disimpan di kanal xfconf
+  `xfce4-keyboard-shortcuts` (`/commands/custom/<Primary><Shift>Escape`), **bukan**
+  di berkas `.desktop`, jadi perbaikan m20 tidak menyentuhnya.
+  `kabatask-shortcut` sekarang membaca kanal itu, menandai entri yang masih mati
+  pada `status`, dan menimpanya pada `pasang`; perintah baru `tuts` untuk hanya
+  itu. Nama tombol tidak diubah, hanya perintahnya.
+- Pesan D-Bus dari `xfconf-query` bocor ke stdout ketika keluarannya dipipa,
+  sehingga entri palsu ikut terbaca sebagai hasil.
+
+## [1.0.0-m20] — 2026-11-27
+
+### Ditambahkan
+- **`kabatask-shortcut`** — pengelola entri menu dan pintasan tanpa sudo:
+  `status` (periksa), `pasang` (buat menu + pintasan Desktop + betulkan launcher
+  panel + papan tuts), `bersihkan` (buang sisa versi Python). Setiap berkas yang
+  ditimpa disalin ke `.bak`.
+
+### Diperbaiki
+- **WM_CLASS jendela adalah `tk`/`Tk`**, bukan nama aplikasi. Akibatnya panel
+  XFCE tidak pernah mencocokkan jendela dengan pintasannya dan memakai ikon
+  bawaan Tk. `argv0` kini diatur ke `kabatask-c` sebelum `Tk_Init`, menghasilkan
+  `res_name=kabatask-c`, `res_class=Kabatask-c`.
+- `.desktop` tidak punya `StartupWMClass` maupun `TryExec`; ditambahkan
+  (lolos `desktop-file-validate`).
+- Paket tidak menyatakan `Replaces:`/`Conflicts: kabatask`, padahal versi Python
+  dan C sama-sama memasang `/usr/bin/kabatask-c` — dpkg/GDebi berhenti dengan
+  "mencoba menimpa berkas milik paket lain". Keduanya kini dinyatakan.
+- `paket/deb.sh` sempat **berhenti menyalin `kabatask-perf`** ke dalam `.deb`
+  tanpa peringatan; dikembalikan dan diperiksa dari isi paket.
+- Komentar `#` di dalam berkas `.desktop` dihapus — bukan bagian spesifikasi.
+
+## [1.0.0-m19] — 2026-11-27
+
+### Ditambahkan
+- **Ikon baru**: garis detak nadi biru + pinguin Linux, dalam sembilan ukuran
+  (16–512 px) di `hicolor` plus `/usr/share/pixmaps`.
+
+### Diperbaiki
+- Paket hanya membawa **satu** ukuran ikon (16×16) karena perulangan penyalin
+  berhenti (`break`) setelah berkas pertama ditemukan — ikon besar tampak pecah.
+- Jendela tidak memasang ikon sama sekali (tidak ada `wm iconphoto`), sehingga
+  taskbar/Alt-Tab memakai ikon bawaan Tk. Sekarang
+  `wm iconphoto . -default` dipakai.
+- `Icon=` di `.desktop` disamakan dengan nama berkas ikon (`kabatask-c`).
+
+## [1.0.0-m18] — 2026-11-27
+
+### Diperbaiki
+- **Frekuensi GPU dan RC6 selalu `-1`** pada mesin dengan lebih dari satu node
+  DRM: nama kartu terbaca dari `card1`, sedangkan berkas `gt/` ada di `card0`.
+  m17 masih menebak daftar folder tetap. Kini **semua `cardN`** ditelusuri dan
+  berkas dikenali dari **pola nama** (`*freq*cur*`, `*rc6*residency*`), bukan
+  nama tetap.
+- **`izin perf (errno): 0` dilaporkan sebagai "terbuka"** padahal artinya "belum
+  pernah dicoba" — pencarian nama event berhenti lebih awal. Nilai `-1` kini
+  berarti "berkas event tidak ada, bukan soal izin".
+- Nama event PMU dicari lewat pola `*busy*` di `events/`, bukan nama tetap;
+  `perf_event_open` mencoba dua bentuk (`pid=0,cpu=-1` lalu `pid=-1,cpu=0`).
+- `kabatask-perf sysctl-0` (nilai 0) menggantikan `sysctl-2`: event engine i915
+  adalah event **seluruh sistem**, dan `paranoid=2` hanya membuka pengukuran
+  per-proses.
+
+## [1.0.0-m17] — 2026-11-27
+
+### Ditambahkan
+- `kabatask-perf` (`status` / `beri` / `hapus`) untuk mengurus izin perf.
+- `pk_gpu_pmu_galat()` — errno perf dilaporkan apa adanya, bukan disimpulkan.
+
+### Diperbaiki
+- Frekuensi/RC6 dibaca dari `power/`; kartu `card*` yang punya `driver`
+  diutamakan; nilai `rc6_ms` tidak lagi tertimpa `-1` setelah pembacaan berhasil.
+
+## [1.0.0-m16] — 2026-11-27
+
+### Ditambahkan
+- Rantai sumber pemakaian GPU: **gt_busy → PMU i915 → RC6 → perkiraan
+  frekuensi**, setiap angka disertai sumbernya di panel.
+
+## [1.0.0-m15] — 2026-11-27
+
+### Ditambahkan
+- Halaman **Kinerja**: CPU per-inti, memori, disk, jaringan, dan GPU.
+- `--periksa` melaporkan keadaan pembacaan tanpa membuka jendela.
+
+## [1.0.0-m14]
+
+### Diperbaiki
+- Penandaan baris bertahan antar-detak: pilihan diingat sebagai **PID**, bukan
+  indeks baris (yang berubah setiap detik). Sebelumnya event `<<TreeviewSelect>>`
+  yang dipicu proses `delete` menimpa pilihan pengguna, sehingga tanda biru
+  hilang seketika dan tombol **Akhiri tugas** mati lagi.
+- Baris tabel yang tertimpa perintah `item` untuk baris yang sudah dihapus
+  (sebagian baris tidak pernah muncul).
+- Persen di kartu mini diperkecil (10 pt) dan angka panel 12 pt — dulu persen
+  tampak lebih besar daripada judulnya.
+
+## [1.0.0-m13]
+
+### Diperbaiki
+- Keterangan kanan atas mengikuti halaman: CPU → nama prosesor, Memori → memori
+  fisik, Disk → perangkat disk, Jaringan → adapter, GPU → nama kartu. Dulu selalu
+  nama CPU sehingga halaman terkesan tidak berganti.
+- `tk_aman()` mempertahankan baris baru (dulu diganti `_`).
+
+### Ditambahkan
+- Tombol **Akhiri tugas** dengan konfirmasi, SIGTERM (bukan SIGKILL), menolak
+  PID 1 dan dirinya sendiri.
+
+## [1.0.0-m12]
+
+### Diperbaiki
+- Butir sidebar aktif kini biru Windows 11 (dulu perintahnya menunjuk frame, bukan
+  label; gaya `SisiAktif.TLabel` juga salah argumen).
+- Kartu Kinerja berbingkai, menyala saat kursor di atas, dan yang terpilih
+  bertanda biru; judul halaman mengikuti kartu yang diklik.
+- Panel GPU membaca `/sys/class/drm` + `hwmon` tanpa program luar.
+- Baris statistik Memori dipasangkan ulang.
+
+### Ditambahkan
+- Baris grup di tabel Proses punya pengguna, status, dan jumlah thread; urutan
+  "paling berat dulu" (CPU lalu memori).
+
+## [1.0.0-m11]
+
+### Diperbaiki
+- Grafik Kinerja tidak lagi menumpuk: perintah `delete semua` dibaca Tk sebagai
+  *tag*, sehingga kanvas tidak pernah dikosongkan — sekarang `delete all`.
+- Tombol ID/EN mengubah **seluruh** teks: satu perintah Tcl yang gagal dulu
+  membatalkan sisa skrip; sekarang tiap perintah dijalankan sendiri.
+- Halaman GPU menjelaskan keadaannya di dalam panel, tanpa dialog modal.
+
+### Ditambahkan
+- Lima kartu kiri (CPU · Memori · Disk · Jaringan · GPU) bisa diklik dan
+  mengganti panel kanan, masing-masing dengan warna sendiri.
+
+## [1.0.0-m10]
+
+- Halaman Kinerja disusun ulang mengikuti Windows 11: empat kartu mini dengan
+  percikan di kiri, nama prosesor + grafik area 60 detik di kanan, delapan baris
+  statistik di bawahnya.
+- Data CPU jujur: sampel dengan jeda < 0,2 s tidak dipakai, sehingga grafik tidak
+  melompat 0 → 50 % → 0 %.
+
+## [1.0.0-m9]
+
+- Nomor versi dinaikkan; pemasangan lewat GDebi tidak lagi tampak macet
+  (6 berkas dalam paket).
+
+## [1.0.0-m8]
+
+- Skrip Tcl dibongkar ke `$XDG_RUNTIME_DIR` sekali saja; `dpkg -i` selesai dalam
+  0,1 detik.
+- Paket portabel `.tar.gz` (cukup ekstrak dan jalankan).
+
+## [1.0.0-m7]
+
+- `tcl8.6` + `tk8.6` dikemas jadi satu `skrip.tar.gz` (346 berkas → 1 berkas),
+  karena pemasang GUI mendaftarkan berkas satu per satu dan tampak macet di mesin
+  tua.
+
+## [1.0.0-m6]
+
+- `--ukur-saja` dijalankan sebelum `Tk_Init`; `postinst` dihapus; kompresi
+  `-Zgzip`.
+
+## [1.0.0-m1]–[m5]
+
+- Kerangka C11 + Tk statis; tata letak meniru Windows 11 Task Manager.
+- Sidebar (Proses / Kinerja / Tentang), kartu ringkasan, tabel proses.
+- Sampler `/proc`: CPU %, memori, PSS (`smaps_rollup`), disk, jaringan.
+
+---
+
+## Catatan tentang angka
+
+Selama pengembangan, beberapa klaim di README versi lama sempat keliru dan sudah
+dikoreksi. Yang penting untuk diketahui pembaca:
+
+- **Pemakaian GPU tanpa izin perf bukan angka pasti.** Angka dari RC6 atau
+  frekuensi adalah **perkiraan**, dan panel menyebutkannya.
+- **`CAP_PERFMON` tidak berlaku di semua kernel.** Pada Ubuntu 6.8 (Mint 22) dan
+  Debian dengan level `perf_event_paranoid >= 3`, kernel hanya menerima
+  `CAP_SYS_ADMIN` (Launchpad #2131046). Karena itu proyek ini **tidak**
+  menyarankan `setcap`.
+- **`sysctl kernel.perf_event_paranoid=0` membuka perf untuk seluruh sistem.**
+  Itu pilihan pengguna, bukan bawaan, dan selalu dapat dikembalikan lewat
+  `kabatask-perf sysctl-batal`.
