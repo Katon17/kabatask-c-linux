@@ -59,6 +59,10 @@ struct pk_app {
     double cpu_sistem;                 /* % CPU seluruh mesin */
     double disk_mb_s;                  /* MB/detik (baca+tulis) */
     double net_kb_s;                   /* kB/detik (terima+kirim) */
+    struct pk_iosys iosys;             /* angka mentah pembacaan terakhir */
+    double disk_aktif_pct;             /* % waktu disk sibuk pada detak ini
+                                        * (delta io_ticks / selang waktu) —
+                                        * inilah "Waktu aktif" di halaman Disk */
     double cpu_diri;
     unsigned long long rss_diri;
 };

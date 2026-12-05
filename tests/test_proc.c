@@ -12,6 +12,7 @@
  */
 #define _POSIX_C_SOURCE 200809L
 #include "../src/proc.h"
+#include "../src/model.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -183,6 +184,70 @@ static void tes_nama_aneh(void)
     free(arr);
 }
 
+/* m15: halaman Disk/Jaringan/GPU dulu tampak kosong. Yang diuji di sini
+ * adalah lapisan datanya — kalau datanya kosong, dinding UI-nya memang kosong. */
+static void tes_perangkat_dan_gpu(void)
+{
+    struct pk_iosys io;
+    PERIKSA(pk_read_iosys(&io) == 0, "pk_read_iosys berhasil");
+    printf("  disk %llu sektor, waktu aktif %llu ms, jaringan %llu bita\n",
+           io.disk_sector_baca, io.disk_ms_aktif, io.net_rx);
+    PERIKSA(io.disk_ms_aktif > 0 || access("/proc/diskstats", R_OK) != 0,
+            "waktu aktif disk terbaca (kolom ke-10 /proc/diskstats)");
+
+    struct pk_perangkat d[PK_MAKS_PERANGKAT];
+    int nd = pk_daftar_disk(d, PK_MAKS_PERANGKAT);
+    PERIKSA(nd >= 0, "pk_daftar_disk berhasil (%d perangkat)", nd);
+    for (int k = 0; k < nd; k++) {
+        PERIKSA(d[k].nama[0] != 0, "nama perangkat disk tidak kosong (%s)",
+                d[k].nama);
+        PERIKSA(strncmp(d[k].keterangan, d[k].nama, strlen(d[k].nama)) != 0,
+                "keterangan disk tidak mengulang nama (%s / %s)", d[k].nama,
+                d[k].keterangan);
+    }
+
+    struct pk_perangkat j[PK_MAKS_PERANGKAT];
+    int nj = pk_daftar_jaringan(j, PK_MAKS_PERANGKAT);
+    PERIKSA(nj >= 0, "pk_daftar_jaringan berhasil (%d antarmuka)", nj);
+    for (int k = 0; k < nj; k++)
+        PERIKSA(strcmp(j[k].nama, "lo") != 0,
+                "loopback tidak ikut didaftar (%s)", j[k].nama);
+
+    /* GPU: perkiraan dari frekuensi harus jujur — kalau pemakaian tak terbaca
+     * tetapi frekuensi terbaca, angkanya diisi dan catatannya menjelaskan. */
+    struct pk_gpuinfo g;
+    pk_read_gpuinfo(&g);
+    if (g.ada && g.pemakaian_pct < 0 && g.kini_mhz > 0 && g.maks_mhz > 0) {
+        pk_gpu_perkiraan(&g);
+        PERIKSA(g.pemakaian_pct >= 0 && g.pemakaian_pct <= 100,
+                "perkiraan GPU terisi dari frekuensi (%d%%)", g.pemakaian_pct);
+        PERIKSA(strstr(g.catatan, "Perkiraan") != NULL,
+                "catatan menyebut perkiraan (%s)", g.catatan);
+    } else {
+        printf("  (GPU: pemakaian langsung terbaca atau frekuensi tidak "
+               "tersedia — perkiraan tidak dipakai)\n");
+    }
+}
+
+/* m15: "Waktu aktif" di halaman Disk pernah tampil -nan%. Penyebabnya variabel
+ * lokal yang menutupi selang waktu. Uji ini menjaga angkanya tetap wajar. */
+static void tes_waktu_aktif_disk(void)
+{
+    struct pk_app app;
+    memset(&app, 0, sizeof app);
+    for (int k = 0; k < 3; k++) {
+        struct timespec ts = {1, 0};
+        nanosleep(&ts, NULL);
+        pk_detak(&app);
+        PERIKSA(app.disk_aktif_pct == app.disk_aktif_pct,
+                "waktu aktif bukan NaN (detak %d: %.1f%%)", k, app.disk_aktif_pct);
+        PERIKSA(app.disk_aktif_pct >= 0.0 && app.disk_aktif_pct <= 100.0,
+                "waktu aktif 0..100%% (detak %d: %.1f%%)", k, app.disk_aktif_pct);
+        PERIKSA(app.disk_mb_s >= 0.0, "laju disk tidak negatif (%.2f MB/dtk)",
+                app.disk_mb_s);
+    }
+}
+
 int main(void)
 {
     printf("KabaTask-C — tes sampler /proc\n");
@@ -193,6 +258,8 @@ int main(void)
     tes_proses_sendiri();
     tes_scan();
     tes_nama_aneh();
+    tes_perangkat_dan_gpu();
+    tes_waktu_aktif_disk();
 
     printf("\n");
     if (gagal) {

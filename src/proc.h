@@ -53,6 +53,11 @@ struct pk_gpuinfo {
 
 void pk_read_gpuinfo(struct pk_gpuinfo *out);
 
+/* Kalau driver tidak membuka angka pemakaian GPU, isi pemakaian_pct dengan
+ * perkiraan dari frekuensi (kini/maks)dan tulis asal-usulnya di catatan.
+ * Tidak melakukan apa-apa kalau pemakaian sudah terbaca atau frekuensi kosong. */
+void pk_gpu_perkiraan(struct pk_gpuinfo *out);
+
 struct pk_cpuinfo {
     char model[80];                   /* "Intel(R) Core(TM) i7-7600U CPU @ 2.80GHz" */
     int inti;                         /* inti fisik */
@@ -85,10 +90,31 @@ struct pk_iosys {
     unsigned long long disk_sector_tulis;   /* sektor 512 B ditulis */
     unsigned long long net_rx;              /* bita diterima */
     unsigned long long net_tx;              /* bita dikirim */
+    /* Waktu aktif disk: jumlah milidetik alat menghabiskan waktu untuk I/O.
+     * Dibaca dari kolom ke-10 /proc/diskstats (field 9). Dipakai halaman Disk
+     * supaya "Waktu aktif" tidak lagi tampil sebagai tanda pisah. */
+    unsigned long long disk_ms_aktif;
 };
 
 /* Baca /proc/diskstats dan /proc/net/dev. 0 kalau berhasil. */
 int pk_read_iosys(struct pk_iosys *out);
+
+/* --- daftar perangkat untuk halaman Disk & Jaringan --- */
+#define PK_MAKS_PERANGKAT 12
+struct pk_perangkat {
+    char nama[40];                    /* sda, nvme0n1, wlan0, enp0s31f6 */
+    char keterangan[64];              /* model disk / jenis antarmuka */
+    unsigned long long nilai;         /* bita (disk) atau bita (jaringan) */
+    int aktif;                        /* 1 = sedang ada lalu lintas */
+};
+
+/* Disk: model dari /sys/block/<nama>/device/model, lalu lintas dari
+ * /proc/diskstats (baca+tulis sejak boot). 0 kalau berhasil. */
+int pk_daftar_disk(struct pk_perangkat *out, int maks);
+
+/* Jaringan: antarmuka nyata (tanpa lo), keterangan dari operstate/tipe.
+ * 0 kalau berhasil. */
+int pk_daftar_jaringan(struct pk_perangkat *out, int maks);
 
 /* Waktu mulai sistem (detik sejak boot), untuk uptime */
 double pk_uptime_sec(void);

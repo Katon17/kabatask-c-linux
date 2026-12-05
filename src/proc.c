@@ -64,6 +64,9 @@ long pk_hz(void)
 
 double pk_uptime_sec(void)
 {
+    /* /proc/uptime berisi "detik.desimal" (mis. 12345.67). Dulu dibaca dengan
+     * %lf lalu dipotong di pemanggil, sehingga "Uptime" tampil 0:00:04 padahal
+     * mesin sudah menyala berjam-jam. */
     FILE *f = fopen("/proc/uptime", "r");
     double up = 0.0;
     if (!f)
@@ -325,16 +328,18 @@ int pk_read_iosys(struct pk_iosys *out)
             unsigned major, minor;
             char nama[64];
             unsigned long long jadi[11] = {0};
-            /* major minor nama ...  (nilai pertama = baca, ketiga = tulis) */
+            /* major minor nama lalu 11 angka: [0] baca, [2] tulis,
+             * [6] milidetik untuk I/O (kolom ke-10 diskstats) */
             if (sscanf(baris,
-                       "%u %u %63s %llu %llu %llu %llu %llu %llu %llu",
+                       "%u %u %63s %llu %llu %llu %llu %llu %llu %llu %llu",
                        &major, &minor, nama, &jadi[0], &jadi[1], &jadi[2],
-                       &jadi[3], &jadi[4], &jadi[5], &jadi[6]) < 7)
+                       &jadi[3], &jadi[4], &jadi[5], &jadi[6], &jadi[7]) < 8)
                 continue;
             if (!disk_dihitung(nama, NULL))
                 continue;
             out->disk_sector_baca += jadi[0];
             out->disk_sector_tulis += jadi[2];
+            out->disk_ms_aktif += jadi[6];
         }
         fclose(f);
     }
@@ -369,6 +374,136 @@ int pk_read_iosys(struct pk_iosys *out)
         fclose(f);
     }
     return 0;
+}
+
+/* --- daftar perangkat untuk halaman Disk & Jaringan --------------------- */
+
+static int baca_angka(const char *jalur, long *keluar);
+
+static void baca_teks_berkas(const char *jalur, char *keluar, size_t ukuran)
+{
+    keluar[0] = '\0';
+    FILE *f = fopen(jalur, "r");
+    if (!f)
+        return;
+    if (!fgets(keluar, (int)ukuran, f))
+        keluar[0] = '\0';
+    fclose(f);
+    size_t l = strlen(keluar);
+    while (l > 0 && (keluar[l - 1] == '\n' || keluar[l - 1] == ' ' ||
+                     keluar[l - 1] == '\t'))
+        keluar[--l] = '\0';
+}
+
+int pk_daftar_disk(struct pk_perangkat *out, int maks)
+{
+    if (!out || maks <= 0)
+        return -1;
+    int n = 0;
+    DIR *d = opendir("/sys/block");
+    if (!d)
+        return -1;
+    struct dirent *e;
+    while ((e = readdir(d)) && n < maks) {
+        if (e->d_name[0] == '.' || strncmp(e->d_name, "loop", 4) == 0 ||
+            strncmp(e->d_name, "ram", 3) == 0 || strncmp(e->d_name, "zram", 4) == 0)
+            continue;
+        struct pk_perangkat *p = &out[n];
+        memset(p, 0, sizeof *p);
+        snprintf(p->nama, sizeof p->nama, "%.39s", e->d_name);
+        /* model: /sys/block/sda/device/model. Untuk NVMe satu tingkat lagi. */
+        char jalur[300];
+        snprintf(jalur, sizeof jalur, "/sys/block/%.39s/device/model", e->d_name);
+        baca_teks_berkas(jalur, p->keterangan, sizeof p->keterangan);
+        if (!p->keterangan[0] || strncmp(p->keterangan, p->nama, strlen(p->nama)) == 0)
+            snprintf(p->keterangan, sizeof p->keterangan, "%s",
+                     (strncmp(e->d_name, "nvme", 4) == 0 ? "NVMe"
+                       : strncmp(e->d_name, "vd", 2) == 0 ? "disk virtual"
+                       : strncmp(e->d_name, "mmcblk", 6) == 0 ? "eMMC"
+                       : "disk"));
+
+        /* lalu lintas berjalan per perangkat dari /proc/diskstats */
+        unsigned long long baca = 0, tulis = 0, ms = 0;
+        FILE *f = fopen("/proc/diskstats", "r");
+        if (f) {
+            char baris[512];
+            while (fgets(baris, sizeof baris, f)) {
+                unsigned maj, min;
+                char nama[64];
+                unsigned long long j[11] = {0};
+                if (sscanf(baris, "%u %u %63s %llu %llu %llu %llu %llu %llu %llu",
+                           &maj, &min, nama, &j[0], &j[1], &j[2], &j[3], &j[4],
+                           &j[5], &j[6]) < 8)
+                    continue;
+                if (strcmp(nama, p->nama) != 0)
+                    continue;
+                baca = j[0] * 512ULL;
+                tulis = j[2] * 512ULL;
+                ms = j[6];
+                break;
+            }
+            fclose(f);
+        }
+        p->nilai = baca + tulis;
+        p->aktif = ms > 0;
+        n++;
+    }
+    closedir(d);
+    return n;
+}
+
+int pk_daftar_jaringan(struct pk_perangkat *out, int maks)
+{
+    if (!out || maks <= 0)
+        return -1;
+    int n = 0;
+    FILE *f = fopen("/proc/net/dev", "r");
+    if (!f)
+        return -1;
+    char baris[512];
+    int baris_ke = 0;
+    while (fgets(baris, sizeof baris, f) && n < maks) {
+        if (++baris_ke <= 2)
+            continue;
+        char *titik = strchr(baris, ':');
+        if (!titik)
+            continue;
+        char antarmuka[40];
+        size_t panjang = (size_t)(titik - baris);
+        while (panjang > 0 && baris[panjang - 1] == ' ')
+            panjang--;
+        size_t mulai = 0;
+        while (mulai < panjang && baris[mulai] == ' ')
+            mulai++;
+        snprintf(antarmuka, sizeof antarmuka, "%.*s", (int)(panjang - mulai),
+                 baris + mulai);
+        if (!antarmuka[0] || strcmp(antarmuka, "lo") == 0)
+            continue;
+        struct pk_perangkat *p = &out[n];
+        memset(p, 0, sizeof *p);
+        snprintf(p->nama, sizeof p->nama, "%.39s", antarmuka);
+        char jalur[300], isi[64];
+        snprintf(jalur, sizeof jalur, "/sys/class/net/%.39s/operstate", antarmuka);
+        baca_teks_berkas(jalur, isi, sizeof isi);
+        /* keterangan: keadaan + kecepatan tautan kalau ada */
+        long mbps = 0;
+        snprintf(jalur, sizeof jalur, "/sys/class/net/%.39s/speed", antarmuka);
+        if (baca_angka(jalur, &mbps) == 0 && mbps > 0) {
+            snprintf(p->keterangan, sizeof p->keterangan, "%.30s · %ld Mb/dtk",
+                     isi[0] ? isi : "-", mbps);
+        } else {
+            snprintf(p->keterangan, sizeof p->keterangan, "%s",
+                     isi[0] ? isi : "-");
+        }
+        unsigned long long rx = 0, tx = 0;
+        if (sscanf(titik + 1, "%llu %*s %*s %*s %*s %*s %*s %*s %llu", &rx, &tx) >= 2) {
+            p->nilai = rx + tx;
+            p->aktif = (rx + tx) > 0;
+        }
+        n++;
+    }
+    fclose(f);
+    return n;
 }
 
 /* --- keterangan prosesor ------------------------------------------------ */
@@ -784,6 +919,28 @@ void pk_read_gpuinfo(struct pk_gpuinfo *out)
                  "GPU terintegrasi memakai memori sistem");
     else
         snprintf(out->catatan, sizeof out->catatan, "terbaca dari sysfs");
+}
+
+/* Intel i915 tidak membuka angka pemakaian di gt_busy pada semua kernel,
+ * tetapi SELALU membuka frekuensi aktual (rps_act_freq_mhz) dan frekuensi
+ * maksimum. Kalau pemakaian tidak terbaca, halaman GPU memakai
+ * "frekuensi sekarang / frekuensi maksimum" sebagai perkiraan pemakaian
+ * supaya panelnya tidak kosong. Nilai itu ditandai jelas di antarmuka. */
+void pk_gpu_perkiraan(struct pk_gpuinfo *g)
+{
+    if (!g || !g->ada || g->pemakaian_pct >= 0)
+        return;
+    if (g->kini_mhz <= 0 || g->maks_mhz <= 0)
+        return;
+    int pct = (int)((100.0 * g->kini_mhz) / g->maks_mhz + 0.5);
+    if (pct < 0)
+        pct = 0;
+    if (pct > 100)
+        pct = 100;
+    g->pemakaian_pct = pct;
+    snprintf(g->catatan, sizeof g->catatan,
+             "Perkiraan dari frekuensi GPU (%d dari %d MHz)", g->kini_mhz,
+             g->maks_mhz);
 }
 
 /* --- akhirkan proses -----------------------------------------------------

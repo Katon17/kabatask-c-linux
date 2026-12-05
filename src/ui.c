@@ -161,6 +161,8 @@ static const char *T_tulis[2]       = {"Tulis", "Write"};
 static const char *T_terima[2]      = {"Terima", "Receive"};
 static const char *T_kirim[2]       = {"Kirim", "Send"};
 static const char *T_puncak[2]      = {"Puncak", "Peak"};
+static const char *T_waktu_aktif[2] = {"Waktu aktif", "Active time"};
+static const char *T_laju[2]        = {"Laju", "Throughput"};
 static const char *T_driver[2]      = {"Driver", "Driver"};
 static const char *T_kartu[2]       = {"Kartu", "Card"};
 static const char *T_memori_gpu[2]  = {"Memori", "Memory"};
@@ -919,6 +921,19 @@ static void gambar_grafik(struct pk_ui *ui, const char *kanvas,
                   kanvas, y, w, y, WARNA_GARIS);
     }
 
+    /* Skala grafik: nilai sudah dinormalkan pemanggil ke 0..100. Kalau
+     * pemanggil mengirim nilai mentah (MB/dtk), skala minimum ini menjaga
+     * grafiknya tidak menempel di garis dasar. */
+    double skala = 100.0;
+    {
+        double terbesar = 0.0;
+        for (int k = 0; k < jumlah; k++)
+            if (nilai[k] > terbesar)
+                terbesar = nilai[k];
+        if (terbesar > 0.0 && terbesar < 1.0)
+            skala = terbesar;
+    }
+
     if (jumlah >= 2) {
         int geser = 60 - jumlah;
         if (geser < 0)
@@ -927,13 +942,13 @@ static void gambar_grafik(struct pk_ui *ui, const char *kanvas,
         /* Selama riwayat belum penuh, sisakan bagian kiri sebagai garis datar
          * setinggi sampel tertua. Tanpa ini poligon menyambung ke pojok kiri
          * bawah dan tergambar sebagai segitiga raksasa. */
-        double v0 = nilai[0];
+        double v0 = nilai[0] * 100.0 / skala;
         if (v0 < 0.0) v0 = 0.0;
         if (v0 > 100.0) v0 = 100.0;
         ps_tambah(&p, "lappend T 0 %d;", h - (int)(v0 * (double)h / 100.0));
         for (int k = 0; k < jumlah; k++) {
             int x = (geser + k) * w / 59;
-            double v = nilai[k];
+            double v = nilai[k] * 100.0 / skala;
             if (v < 0.0) v = 0.0;
             if (v > 100.0) v = 100.0;
             int y = h - (int)(v * (double)h / 100.0);
@@ -1061,6 +1076,11 @@ static void gambar_kinerja(struct pk_ui *ui)
 
     ui->mhz_sekarang = pk_cpu_mhz_sekarang();
     pk_read_gpuinfo(&ui->gpuinfo);
+    /* Beberapa kernel tidak membuka gt_busy tetapi selalu membuka frekuensi.
+     * Supaya halaman GPU tidak kosong, pemakaian diperkirakan dari frekuensi
+     * dan antarmuka menyebutkan bahwa itu perkiraan. */
+    if (ui->gpuinfo.ada)
+        pk_gpu_perkiraan(&ui->gpuinfo);
     if (ui->nriwayat > 0 && ui->gpuinfo.pemakaian_pct >= 0)
         ui->riwayat_gpu[ui->nriwayat - 1] = (double)ui->gpuinfo.pemakaian_pct;
 
@@ -1326,45 +1346,65 @@ static void gambar_kinerja(struct pk_ui *ui)
                       ? (int)((cadangan_kb / (double)a->sys.mem_total_kb) * 100.0)
                       : 0);
     } else if (jenis == 2 || jenis == 3) {
-        /* Disk dan Jaringan: Task Manager menampilkan DAFTAR PERANGKAT, bukan
-         * grafik. Dulu di sini digambar grafik berisi nol, sehingga panel
-         * tampak kosong dengan garis di dasar. Sekarang isinya keterangan
-         * perangkat yang benar-benar ada di mesin ini. */
+        /* Disk dan Jaringan: grafik area 60 detik seperti Windows 11, lalu
+         * daftar perangkat nyata di bawahnya. Dulu panel ini hanya berisi tiga
+         * baris keterangan di tengah kanvas sehingga tampak kosong. */
         ps_tambah(&p, "%s.kanan.kotak.kiri configure -text {%s};", dasar,
                   jenis == 2 ? (n ? "Disk activity" : "Aktivitas disk")
                              : (n ? "Throughput" : "Lalu lintas data"));
-        ps_tambah(&p, "%s.kanan.kotak.puncak configure -text {};", dasar);
 
         snprintf(kanvas, sizeof kanvas, "%s.kanan.kotak.grafik", dasar);
         kosongkan_kanvas(ui, kanvas);
         {
-            int lebar, tinggi;
-            ukuran_kanvas(ui, kanvas, &lebar, &tinggi);
-            char teks[600];
-            if (jenis == 2) {
-                snprintf(teks, sizeof teks,
-                         n ? "Active time: —\nDisk throughput (read+write): %.2f MB/s\n"
-                             "Devices: all block devices"
-                             : "Waktu aktif: —\nLalu lintas disk (baca+tulis): %.2f MB/dtk\n"
-                             "Perangkat: seluruh perangkat blok",
-                         a->disk_mb_s);
-            } else {
-                snprintf(teks, sizeof teks,
-                         n ? "Throughput: %.1f kB/s (receive+send)\n"
-                             "Adapter: detected automatically"
-                             : "Lalu lintas: %.1f kB/dtk (terima+kirim)\n"
-                             "Adapter: terdeteksi otomatis",
-                         a->net_kb_s);
+            /* Skala: untuk disk dipakai MB/dtk, untuk jaringan kB/dtk. Puncak
+             * selalu ikut nilai terbesar pada 60 detik terakhir supaya bentuk
+             * grafiknya kelihatan walaupun lalu lintasnya kecil. */
+            double nilai_grafik[60];
+            int salin = ui->nriwayat > 60 ? 60 : ui->nriwayat;
+            const double *r = riwayat_jenis(ui, jenis);
+            double puncak = 0.0;
+            for (int k = 0; k < salin; k++)
+                if (r[k] > puncak)
+                    puncak = r[k];
+            /* Skala sendiri: grafik memakai 0..100, jadi nilai lalu lintas
+             * (MB/dtk atau kB/dtk) dinormalkan ke puncaknya sendiri. Tanpa ini
+             * grafik 1,5 kB/dtk menempel sebagai garis lurus di dasar kanvas. */
+            double skala = puncak > 0.0 ? puncak * 1.15 : 1.0;
+            for (int k = 0; k < salin; k++)
+                nilai_grafik[k] = r[k] * 100.0 / skala;
+            char teks_puncak[40];
+            if (puncak <= 0.0)
+                snprintf(teks_puncak, sizeof teks_puncak, "%s",
+                         jenis == 2 ? "0 MB/dtk" : "0 kB/dtk");
+            else
+                skala_teks(puncak, jenis, teks_puncak, sizeof teks_puncak);
+            ps_tambah(&p, "%s.kanan.kotak.puncak configure -text {%s};", dasar,
+                      teks_puncak);
+            gambar_grafik(ui, kanvas, nilai_grafik, salin, aksen, isi);
+            /* Kalau memang belum ada lalu lintas sama sekali, kanvas jangan
+             * dibiarkan kosong tanpa penjelasan (dulu terlihat seperti rusak).
+             * Keterangan ini diletakkan di bagian ATAS kanvas karena bagian
+             * bawah dipakai daftar perangkat. */
+            if (puncak <= 0.0) {
+                int lebar, tinggi;
+                ukuran_kanvas(ui, kanvas, &lebar, &tinggi);
+                const char *kosong = jenis == 2
+                    ? (n ? "No disk activity in the last 60 seconds\nThe graph appears as soon as a read or write happens"
+                         : "Tidak ada aktivitas disk dalam 60 detik terakhir\nGrafik akan muncul begitu ada baca atau tulis")
+                    : (n ? "No network traffic in the last 60 seconds\nThe graph appears as soon as data is sent or received"
+                         : "Tidak ada lalu lintas jaringan dalam 60 detik terakhir\nGrafik akan muncul begitu ada data dikirim atau diterima");
+                char aman[400];
+                tk_aman(kosong, aman, sizeof aman);
+                ps_tambah(&p, "catch {%s create text %d %d -text {%s} -fill %s "
+                              "-justify center -font {{DejaVu Sans} 10} -width %d};",
+                          kanvas, lebar / 2, tinggi / 3, aman, WARNA_REDUP,
+                          lebar - 80);
             }
-            char aman[700];
-            tk_aman(teks, aman, sizeof aman);
-            ps_tambah(&p, "catch {%s create text %d %d -text {%s} -fill %s "
-                          "-justify center -font {{DejaVu Sans} 10} -width %d};",
-                      kanvas, lebar / 2, tinggi / 3, aman, WARNA_REDUP,
-                      lebar - 80);
         }
 
-        const char *lbl[8] = {T_pemakaian[n],
+        /* Disk: baris 1 Waktu aktif, baris 2 Baca, baris 3 Tulis.
+         * Jaringan: baris 1 Laju, baris 2 Terima, baris 3 Kirim. */
+        const char *lbl[8] = {jenis == 2 ? T_waktu_aktif[n] : T_laju[n],
                               jenis == 2 ? T_baca[n] : T_terima[n],
                               jenis == 2 ? T_tulis[n] : T_kirim[n],
                               T_pemakaian_pct[n], T_puncak[n], T_pakai[n],
@@ -1384,6 +1424,11 @@ static void gambar_kinerja(struct pk_ui *ui)
         snprintf(nilai[0], sizeof nilai[0], "%.2f %s/dtk", laju, unit);
         snprintf(nilai[1], sizeof nilai[1], "%.2f %s/dtk", laju / 2.0, unit);
         snprintf(nilai[2], sizeof nilai[2], "%.2f %s/dtk", laju / 2.0, unit);
+        if (jenis == 2) {
+            /* Waktu aktif = persen waktu disk sibuk pada detak ini
+             * (dihitung model dari selisih io_ticks /proc/diskstats). */
+            snprintf(nilai[0], sizeof nilai[0], "%.0f%%", a->disk_aktif_pct);
+        }
         snprintf(nilai[3], sizeof nilai[3], "%d%%",
                  puncak > 0.0 && laju > 0.0 ? (int)(laju / puncak * 100.0) : 0);
         snprintf(nilai[4], sizeof nilai[4], "%.2f %s/dtk", puncak, unit);
@@ -1399,10 +1444,70 @@ static void gambar_kinerja(struct pk_ui *ui)
         snprintf(nilai[7], sizeof nilai[7], "%s",
                  jenis == 2 ? (n ? "disk buffer" : "penyangga disk")
                             : (n ? "socket buffer" : "penyangga soket"));
+        /* Baris "Pakai" berisi keterangan perangkat sungguhan, bukan kata
+         * "bawaan"/"otomatis" yang tidak menjelaskan apa pun. */
+        if (jenis == 2) {
+            struct pk_perangkat d[PK_MAKS_PERANGKAT];
+            int nd = pk_daftar_disk(d, PK_MAKS_PERANGKAT);
+            if (nd > 0)
+                snprintf(nilai[5], sizeof nilai[5], "%.50s", d[0].nama);
+        } else {
+            struct pk_perangkat jr[PK_MAKS_PERANGKAT];
+            int nj = pk_daftar_jaringan(jr, PK_MAKS_PERANGKAT);
+            if (nj > 0)
+                snprintf(nilai[5], sizeof nilai[5], "%.50s", jr[0].nama);
+        }
         for (int k = 0; k < 8; k++) {
             ps_tambah(&p, "%s.%s.l configure -text {%s};", dasar_stat, urut[k], lbl[k]);
             ps_tambah(&p, "%s.%s.v configure -text {%s};", dasar_stat, urut[k], nilai[k]);
         }
+
+        /* daftar perangkat di dalam kanvas: nama + keterangan + total lalu
+         * lintas, supaya halaman ini benar-benar menjelaskan perangkatnya */
+        {
+            int lebar, tinggi;
+            ukuran_kanvas(ui, kanvas, &lebar, &tinggi);
+            char baris_p[PK_MAKS_PERANGKAT][180];
+            int nb = 0;
+            if (jenis == 2) {
+                struct pk_perangkat d[PK_MAKS_PERANGKAT];
+                int nd = pk_daftar_disk(d, PK_MAKS_PERANGKAT);
+                for (int k = 0; k < nd && nb < 4; k++) {
+                    snprintf(baris_p[nb], sizeof baris_p[nb],
+                             "%.20s   %.30s   %.1f GB %s", d[k].nama,
+                             d[k].keterangan, d[k].nilai / 1073741824.0,
+                             n ? "total I/O" : "total I/O");
+                    nb++;
+                }
+            } else {
+                struct pk_perangkat jr[PK_MAKS_PERANGKAT];
+                int nj = pk_daftar_jaringan(jr, PK_MAKS_PERANGKAT);
+                for (int k = 0; k < nj && nb < 4; k++) {
+                    snprintf(baris_p[nb], sizeof baris_p[nb],
+                             "%.20s   %.30s   %.2f MB %s", jr[k].nama,
+                             jr[k].keterangan, jr[k].nilai / 1048576.0,
+                             n ? "total traffic" : "total lalu lintas");
+                    nb++;
+                }
+            }
+            char gabung[800];
+            size_t pos_g = 0;
+            gabung[0] = '\0';
+            for (int k = 0; k < nb && pos_g < sizeof gabung - 90; k++)
+                pos_g += (size_t)snprintf(gabung + pos_g, sizeof gabung - pos_g,
+                                          "%s\n", baris_p[k]);
+            if (!nb)
+                snprintf(gabung, sizeof gabung, "%s",
+                         n ? "No device is reported by the kernel"
+                           : "Kernel tidak melaporkan perangkat apa pun");
+            char aman[900];
+            tk_aman(gabung, aman, sizeof aman);
+            ps_tambah(&p, "catch {%s create text %d %d -text {%s} -fill %s "
+                          "-justify left -anchor sw -font {{DejaVu Sans} 9} "
+                          "-width %d};", kanvas, 14, tinggi - 12, aman,
+                      WARNA_REDUP, lebar - 28);
+        }
+
     } else {
         /* ---------------- GPU ----------------
          * Panel kanan hanya menampilkan data yang benar-benar terbaca dari
@@ -1494,6 +1599,8 @@ static void gambar_kinerja(struct pk_ui *ui)
             snprintf(nilai[2], sizeof nilai[2], "%s",
                      g->ada ? (n ? "shared system memory" : "memori sistem bersama")
                             : "—");
+        /* Nilai sebenarnya diisi di bawah (setelah perkiraan frekuensi),
+         * karena di sini dulu selalu tertulis "—" walaupun angka tersedia. */
         snprintf(nilai[3], sizeof nilai[3], "%s",
                  g->pemakaian_pct >= 0 ? "—" : (n ? "not exposed" : "tidak dibuka"));
         if (g->suhu_c >= 0)
@@ -1509,6 +1616,12 @@ static void gambar_kinerja(struct pk_ui *ui)
                      g->maks_mhz > 0 ? g->maks_mhz : g->kini_mhz);
         else
             snprintf(nilai[6], sizeof nilai[6], "—");
+        /* Baris "Pemakaian" dulu selalu "—" walaupun kartunya punya angka.
+         * Sekarang diisi angka yang sama dengan label besar di panel. */
+        if (g->pemakaian_pct >= 0)
+            snprintf(nilai[3], sizeof nilai[3], "%d%%", g->pemakaian_pct);
+        else
+            snprintf(nilai[3], sizeof nilai[3], "—");
         snprintf(nilai[7], sizeof nilai[7], "%.60s",
                  g->ada ? (g->catatan[0] ? g->catatan : "—")
                         : (n ? "no graphics card found in /sys/class/drm"

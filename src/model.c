@@ -107,19 +107,35 @@ int pk_detak(struct pk_app *app)
         app->cpu_sistem = pk_system_cpu_pct(sys_lalu.cpu_total, sys_lalu.cpu_idle,
                                             sys.cpu_total, sys.cpu_idle);
         if (ada_io) {
+            /* Nama db/dt_lalu dipakai — dulu variabel lokal ini bernama "dt" dan
+             * MENUTUPI selang waktu dt di atas, sehingga pembagi menjadi 0 dan
+             * "Waktu aktif" tampil -nan%. */
             unsigned long long db = io.disk_sector_baca >= io_lalu.disk_sector_baca
                                         ? io.disk_sector_baca - io_lalu.disk_sector_baca : 0;
-            unsigned long long dt = io.disk_sector_tulis >= io_lalu.disk_sector_tulis
+            unsigned long long dt_lalu = io.disk_sector_tulis >= io_lalu.disk_sector_tulis
                                         ? io.disk_sector_tulis - io_lalu.disk_sector_tulis : 0;
             unsigned long long rx = io.net_rx >= io_lalu.net_rx
                                         ? io.net_rx - io_lalu.net_rx : 0;
             unsigned long long tx = io.net_tx >= io_lalu.net_tx
                                         ? io.net_tx - io_lalu.net_tx : 0;
             /* detak 1 detik → sektor*512 bita = B/detik */
-            app->disk_mb_s = (double)(db + dt) * 512.0 / 1048576.0;
+            app->disk_mb_s = (double)(db + dt_lalu) * 512.0 / 1048576.0;
+            /* Waktu aktif = berapa persen selang ini disk benar-benar sibuk.
+             * Dihitung dari selisih io_ticks (milidetik), bukan dari total
+             * sejak boot: total sejak boot selalu mendekati 100 % dan tidak
+             * menjelaskan apa pun. */
+            unsigned long long ms = io.disk_ms_aktif >= io_lalu.disk_ms_aktif
+                                        ? io.disk_ms_aktif - io_lalu.disk_ms_aktif
+                                        : 0;
+            app->disk_aktif_pct = ms / (dt * 1000.0) * 100.0;
+            if (app->disk_aktif_pct > 100.0)
+                app->disk_aktif_pct = 100.0;
             app->net_kb_s = (double)(rx + tx) / 1024.0;
         }
     }
+    app->iosys = io;                    /* simpan yang mentah untuk halaman Disk */
+    if (!(ada_lalu && dt >= 0.2))
+        app->disk_aktif_pct = 0.0;      /* belum ada pembanding: jangan NaN */
     io_lalu = io;
     ada_io = 1;
     sys_lalu = sys;

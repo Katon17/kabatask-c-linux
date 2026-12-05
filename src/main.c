@@ -64,6 +64,52 @@ int main(int argc, char **argv)
             printf("KabaTask-C %s\n", PK_VERSI);
             return 0;
         }
+        if (strcmp(argv[i], "--periksa") == 0) {
+            /* Alat bantu kalau ada halaman yang tampak kosong: cetak angka
+             * mentah yang benar-benar terbaca dari /proc dan /sys. */
+            struct pk_iosys io;
+            memset(&io, 0, sizeof io);
+            pk_read_iosys(&io);
+            printf("== KabaTask-C %s — pemeriksaan pembacaan ==\n", PK_VERSI);
+            printf("disk baca+tulis (sejak boot) : %.2f GB\n",
+                   (io.disk_sector_baca + io.disk_sector_tulis) * 512.0 / 1073741824.0);
+            printf("waktu aktif disk (sejak boot): %.1f detik\n",
+                   io.disk_ms_aktif / 1000.0);
+            printf("jaringan terima+kirim        : %.2f MB\n",
+                   (io.net_rx + io.net_tx) / 1048576.0);
+
+            struct pk_perangkat d[PK_MAKS_PERANGKAT];
+            int nd = pk_daftar_disk(d, PK_MAKS_PERANGKAT);
+            printf("perangkat disk (%d)          :", nd < 0 ? 0 : nd);
+            for (int k = 0; k < nd; k++)
+                printf(" %s", d[k].nama);
+            printf("\n");
+
+            struct pk_perangkat jr[PK_MAKS_PERANGKAT];
+            int nj = pk_daftar_jaringan(jr, PK_MAKS_PERANGKAT);
+            printf("antarmuka jaringan (%d)      :", nj < 0 ? 0 : nj);
+            for (int k = 0; k < nj; k++)
+                printf(" %s [%s]", jr[k].nama, jr[k].keterangan);
+            printf("\n");
+
+            struct pk_gpuinfo g;
+            pk_read_gpuinfo(&g);
+            printf("GPU ditemukan                : %s\n", g.ada ? "ya" : "tidak");
+            printf("  vendor / driver            : %s / %s\n", g.vendor, g.driver);
+            printf("  nama                       : %s\n", g.nama);
+            printf("  pemakaian gt_busy          : %s\n",
+                   g.pemakaian_pct >= 0 ? "terbaca" : "TIDAK dibuka driver");
+            printf("  frekuensi kini/maks        : %d / %d MHz\n", g.kini_mhz,
+                   g.maks_mhz);
+            printf("  suhu / kipas               : %d C / %d rpm\n", g.suhu_c,
+                   g.kipas_rpm);
+            printf("  catatan                    : %s\n", g.catatan);
+            pk_gpu_perkiraan(&g);
+            printf("  pemakaian setelah perkiraan: %d %%\n", g.pemakaian_pct);
+            printf("\nKalau angka di atas wajar, halamannya memang punya data;\n");
+            printf("kalau semua nol, berarti mesin ini belum mencatat I/O apa pun.\n");
+            return 0;
+        }
         if (strcmp(argv[i], "--ukur") == 0)
             ukur = 1;
         else if (strcmp(argv[i], "--ukur-saja") == 0) {
