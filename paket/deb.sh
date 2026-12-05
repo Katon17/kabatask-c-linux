@@ -21,9 +21,14 @@ mkdir -p "$AKAR/DEBIAN" \
          "$AKAR/usr/share/doc/kabatask-c"
 
 # --- kendali paket -------------------------------------------------------
+# Replaces/Conflicts: versi Python (paket "kabatask") sudah tidak dipakai dan
+# berkas binarernya sama-sama /usr/bin/kabatask-c, jadi keduanya tidak boleh
+# terpasang bersamaan. Catatan: berkas control tidak boleh berisi komentar "#".
 cat > "$AKAR/DEBIAN/control" <<EOF
 Package: kabatask-c
 Version: $VERSI
+Replaces: kabatask
+Conflicts: kabatask
 Section: utils
 Priority: optional
 Architecture: $ARCH
@@ -89,13 +94,18 @@ fi
 cat > "$AKAR/usr/share/applications/kabatask-c.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
+Version=1.0
 Name=KabaTask-C
-Comment=Task manager super ringan (C + Tk)
+GenericName=Task Manager
+Comment=Task manager super ringan (C + Tk, tanpa Python)
 Exec=kabatask-c
+TryExec=kabatask-c
 Icon=kabatask-c
+StartupWMClass=kabatask-c
 Terminal=false
 Categories=System;Monitor;
-Keywords=task;manager;processes;memory;cpu;
+Keywords=task;manager;processes;memory;cpu;gpu;kabatask;
+StartupNotify=false
 EOF
 
 # --- ikon ---------------------------------------------------------------
@@ -116,6 +126,15 @@ if [ -f "$HERE/ikon/kabatask-256.png" ]; then
     mkdir -p "$AKAR/usr/share/pixmaps"
     cp "$HERE/ikon/kabatask-256.png" "$AKAR/usr/share/pixmaps/kabatask-c.png"
 fi
+
+# --- perkakas tambahan ---------------------------------------------------
+mkdir -p "$AKAR/usr/lib/kabatask-c" "$AKAR/usr/sbin"
+cp "$HERE/paket/kabatask-perf" "$AKAR/usr/sbin/kabatask-perf"
+chmod 755 "$AKAR/usr/sbin/kabatask-perf"
+
+# pengelola entri menu / pintasan (tanpa sudo, menulis di folder pengguna)
+cp "$HERE/paket/kabatask-shortcut" "$AKAR/usr/bin/kabatask-shortcut"
+chmod 755 "$AKAR/usr/bin/kabatask-shortcut"
 
 cp "$HERE/README.md" "$AKAR/usr/share/doc/kabatask-c/README.md" 2>/dev/null || true
 cp "$HERE/VERSION" "$AKAR/usr/share/doc/kabatask-c/VERSION" 2>/dev/null || true

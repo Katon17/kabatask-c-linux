@@ -1,0 +1,209 @@
+#!/bin/sh
+# kabatask-shortcut — mengurus entri menu/pintasan KabaTask-C.
+#
+#   kabatask-shortcut status      periksa apa yang terpasang (tidak mengubah)
+#   kabatask-shortcut pasang      buat entri menu (dan pintasan Desktop bila ada)
+#   kabatask-shortcut bersihkan   buang sisa entri KabaTask versi Python
+#
+# Tidak butuh sudo, tidak menyentuh /usr/share: semua perubahan di folder
+# pengguna. Setiap berkas yang ditimpa disalin dulu ke <berkas>.bak.
+
+AKAR_MENU="$HOME/.local/share/applications"
+AKAR_DESKTOP="$HOME/Desktop"
+if [ -d "$HOME/desktop" ] && [ ! -d "$AKAR_DESKTOP" ]; then
+    AKAR_DESKTOP="$HOME/desktop"      # sebagian Mint berbahasa Indonesia
+fi
+if [ -f "$HOME/.config/user-dirs.dirs" ]; then
+    _d=$(sed -n 's/^XDG_DESKTOP_DIR="\(.*\)"$/\1/p' "$HOME/.config/user-dirs.dirs" 2>/dev/null)
+    _d=$(printf '%s' "$_d" | sed "s|^\$HOME|$HOME|")
+    [ -n "$_d" ] && AKAR_DESKTOP="$_d"
+fi
+
+BINER=kabatask-c
+NAMA_ENTRI="kabatask-c.desktop"
+# nama entri versi Python (paket "kabatask"): yang lama, yang harus diganti
+NAMA_LAMA="kabatask.desktop io.github.kabako.kabatask.desktop"
+
+# ---------------------------------------------------------------- keluaran
+pesan() { printf '%s\n' "$*"; }
+kepala() { printf '\n%s\n' "$*"; }
+
+# apakah berkas .desktop menunjuk KabaTask versi Python?
+milik_python() {
+    _f=$1
+    [ -f "$_f" ] || return 1
+    _exec=$(sed -n 's/^Exec=//p' "$_f" | head -n1)
+    _ikon=$(sed -n 's/^Icon=//p' "$_f" | head -n1)
+    case $_exec in
+        kabatask|*"/kabatask ") return 0 ;;
+        kabatask\ *) return 0 ;;
+    esac
+    case $_ikon in
+        io.github.kabako.kabatask|kabatask) return 0 ;;
+    esac
+    return 1
+}
+
+tulis_entri() {
+    # $1 = berkas tujuan, $2 = 1 kalau boleh dieksekusi (pintasan Desktop)
+    [ -f "$1" ] && cp -f "$1" "$1.bak"
+    mkdir -p "$(dirname "$1")"
+    cat > "$1" <<'EOF'
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=KabaTask-C
+GenericName=Task Manager
+Name[en]=KabaTask-C
+Comment=Task manager super ringan (C + Tk, tanpa Python)
+Comment[en]=Very light task manager (C + Tk, no Python)
+Exec=kabatask-c
+TryExec=kabatask-c
+Icon=kabatask-c
+StartupWMClass=kabatask-c
+Terminal=false
+Categories=System;Monitor;
+Keywords=task;manager;process;memory;cpu;gpu;kabatask;
+StartupNotify=false
+EOF
+    [ "$2" = 1 ] && chmod 755 "$1"
+}
+
+perbarui_cache() {
+    command -v update-desktop-database >/dev/null 2>&1 &&
+        update-desktop-database "$AKAR_MENU" >/dev/null 2>&1
+    command -v gtk-update-icon-cache >/dev/null 2>&1 &&
+        gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" >/dev/null 2>&1
+    return 0
+}
+
+# semua berkas .desktop (menu pengguna, menu sistem, launcher panel XFCE)
+daftar_desktop() {
+    for d in "$AKAR_MENU" /usr/share/applications \
+             "$HOME"/.config/xfce4/panel/launcher-*; do
+        [ -d "$d" ] || continue
+        for f in "$d"/*.desktop; do
+            [ -f "$f" ] && printf '%s\n' "$f"
+        done
+    done
+    return 0
+}
+
+# ----------------------------------------------------------------- status
+aksi_status() {
+    kepala "biner:"
+    if command -v "$BINER" >/dev/null 2>&1; then
+        pesan "  ada    $(command -v "$BINER")"
+        pesan "  versi  $("$BINER" --versi 2>/dev/null | head -n1)"
+    else
+        pesan "  TIDAK ADA — pasang dulu: sudo apt install ./kabatask-c_*_amd64.deb"
+    fi
+
+    kepala "entri menu pengguna:"
+    if [ -f "$AKAR_MENU/$NAMA_ENTRI" ]; then
+        pesan "  ada    $AKAR_MENU/$NAMA_ENTRI"
+    else
+        pesan "  belum  (jalankan: kabatask-shortcut pasang)"
+    fi
+
+    kepala "sisa entri versi Python (yang sudah dihapus):"
+    _ada=0
+    for f in $(daftar_desktop); do
+        if milik_python "$f"; then
+            _ada=1
+            if [ -x "$(sed -n 's/^Exec=//p' "$f" | head -n1 | cut -d' ' -f1)" ] 2>/dev/null; then
+                pesan "  $f  (Exec masih ada)"
+            else
+                pesan "  $f  -> MATI, Exec tidak ditemukan"
+            fi
+        fi
+    done
+    [ "$_ada" = 0 ] && pesan "  tidak ada"
+
+    kepala "pintasan Desktop:"
+    if [ -f "$AKAR_DESKTOP/$NAMA_ENTRI" ]; then
+        pesan "  ada    $AKAR_DESKTOP/$NAMA_ENTRI"
+    else
+        pesan "  belum  (jalankan: kabatask-shortcut pasang)"
+    fi
+    return 0
+}
+
+# ------------------------------------------------------------ pasang/bersih
+aksi_bersih() {
+    _n=0
+    for f in $(daftar_desktop); do
+        milik_python "$f" || continue
+        # launcher di panel: berkasnya salinan; cukup hapus, entri menu
+        # pengguna yang baru akan dipakai lagi saat pengguna menambahkannya
+        _n=$((_n + 1))
+        rm -f "$f" && pesan "  dihapus  $f"
+    done
+    [ "$_n" = 0 ] && pesan "  tidak ada sisa entri versi Python"
+    perbarui_cache
+    return 0
+}
+
+aksi_pasang() {
+    if ! command -v "$BINER" >/dev/null 2>&1; then
+        pesan "KabaTask-C belum terpasang. Pasang dulu paketnya, lalu ulangi."
+        return 1
+    fi
+
+    # 1. entri menu pengguna — selalu menang atas entri sistem bernama sama
+    tulis_entri "$AKAR_MENU/$NAMA_ENTRI" 0
+    pesan "  menu     $AKAR_MENU/$NAMA_ENTRI"
+
+    # 1b. entri menu versi Python yang Exec-nya sudah tidak ada (Python sudah
+    #     dihapus) dibuang dari menu, karena kalau diklik tidak terjadi apa-apa.
+    #     Yang masih hidup TIDAK disentuh — pengguna mungkin masih memakainya.
+    for f in "$AKAR_MENU"/*.desktop; do
+        [ -f "$f" ] || continue
+        milik_python "$f" || continue
+        _exe=$(sed -n 's/^Exec=//p' "$f" | head -n1 | cut -d' ' -f1)
+        if ! command -v "$_exe" >/dev/null 2>&1; then
+            cp -f "$f" "$f.bak" 2>/dev/null
+            rm -f "$f"
+            pesan "  mati     $f (Exec=$_exe tidak ada) -> dihapus"
+        fi
+    done
+
+    # 2. pintasan di Desktop, hanya kalau foldernya memang ada
+    if [ -d "$AKAR_DESKTOP" ]; then
+        tulis_entri "$AKAR_DESKTOP/$NAMA_ENTRI" 1
+        pesan "  desktop  $AKAR_DESKTOP/$NAMA_ENTRI"
+    fi
+
+    # 3. ganti launcher panel XFCE yang menunjuk versi Python: salinannya
+    #    ditimpa entri baru di tempat yang sama, jadi susunan panel tidak
+    #    berubah dan ikon di panel langsung hidup lagi.
+    for f in "$HOME"/.config/xfce4/panel/launcher-*/*.desktop; do
+        [ -f "$f" ] || continue
+        milik_python "$f" || continue
+        tulis_entri "$f" 0
+        pesan "  panel    $f (ditimpa, cadangan .bak)"
+    done
+
+    perbarui_cache
+    kepala "selesai."
+    pesan "Kalau ikon di panel/desktop masih lama, jalankan:"
+    pesan "  xfce4-panel -r"
+    return 0
+}
+
+case ${1:-pasang} in
+    status|periksa)  aksi_status ;;
+    pasang|buat|ganti) aksi_pasang ;;
+    bersihkan|bersih) aksi_bersih ;;
+    -h|--help|bantuan)
+        pesan "pakai: kabatask-shortcut [status|pasang|bersihkan]"
+        pesan "  status     periksa tanpa mengubah"
+        pesan "  pasang     buat entri menu + pintasan Desktop (bawaan)"
+        pesan "  bersihkan  buang sisa entri KabaTask versi Python"
+        ;;
+    *)
+        pesan "perintah tidak dikenal: $1"
+        pesan "pakai: kabatask-shortcut [status|pasang|bersihkan]"
+        exit 2
+        ;;
+esac

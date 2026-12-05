@@ -244,6 +244,13 @@ int main(int argc, char **argv)
     if (tk_lib)
         Tcl_SetVar(interp, "tk_library", tk_lib, TCL_GLOBAL_ONLY);
 
+    /* WM_CLASS. Tanpa ini Tk mendaftarkan jendela sebagai "tk"/"Tk" (bukan
+     * nama aplikasi), sehingga panel/taskbar XFCE tidak mencocokkannya dengan
+     * berkas .desktop dan jatuh ke ikon bawaan Tk. Dengan argv0 = "kabatask-c"
+     * XStoreName/kelas menjadi kabatask-c / Kabatask-c — cocok dengan StartupWMClass
+     * di .desktop. */
+    Tcl_SetVar(interp, "argv0", "kabatask-c", TCL_GLOBAL_ONLY);
+
     if (Tcl_Init(interp) != TCL_OK) {
         fprintf(stderr, "Tcl_Init gagal: %s\n", Tcl_GetStringResult(interp));
         return 1;
