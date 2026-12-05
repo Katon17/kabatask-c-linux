@@ -149,8 +149,16 @@ yang sama persis, paket **ikut membawa pustaka skrip** Tcl/Tk ke:
 /usr/lib/kabatask-c/tk8.6/
 ```
 
-Biner mencari di urutan itu lebih dulu, baru jatuh ke `/usr/share/tcltk/` milik
-sistem. Tanpa ini, di Linux Mint 22.3 (Tcl 8.6.14) muncul:
+Sejak m7 pustaka itu dikemas sebagai **satu berkas**
+`/usr/lib/kabatask-c/skrip.tar.gz` dan dibongkar sendiri oleh biner ke
+`$XDG_RUNTIME_DIR/kabatask-c-skrip-<uid>/` saat pertama dijalankan. Alasannya:
+pemasang GUI (GDebi, PackageKit) mendaftarkan berkas satu per satu, dan 346
+berkas membuat jendela pemasang tampak macet di mesin tua. Dengan satu berkas,
+pemasangan selesai dalam hitungan detik. Biaya bongkar: **±34 ms** pada
+penggunaan pertama, nol pada berikutnya (ada penanda `.siap`).
+
+Biner mencari pustaka skrip di urutan: `KABATASK_TCL_LIB` → folder bongkaran →
+`/usr/share/tcltk/` milik sistem. Tanpa ini, di Linux Mint 22.3 (Tcl 8.6.14) muncul:
 
 ```
 version conflict for package "Tcl": have 8.6.16, need exactly 8.6.14

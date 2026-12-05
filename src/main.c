@@ -74,8 +74,7 @@ int main(int argc, char **argv)
 
     double t0 = kini_ms();
 
-    /* --- diagnosa tanpa layar: tidak butuh Tcl/Tk sama sekali --- */
-    /* --- tanpa layar: --ukur-saja tidak butuh UI --- */
+    /* --- diagnosa tanpa layar: tidak butuh Tcl/Tk maupun layar --- */
     if (ukur && keluar_segera) {
         struct pk_app app;
         memset(&app, 0, sizeof app);
@@ -92,7 +91,47 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    /* --- Tcl dengan pustaka skrip yang cocok --- */
+    /* --- Tcl dengan pustaka skrip yang cocok ---
+     *
+     * Paket .deb membawa pustaka skrip sebagai SATU berkas .tar.gz
+     * (/usr/lib/kabatask-c/skrip.tar.gz). Isinya dibongkar ke folder sementara
+     * saat dijalankan. Tujuannya: paket hanya berisi beberapa berkas, sehingga
+     * pemasangan lewat GDebi/apt jauh lebih cepat dan tidak terlihat "macet".
+     */
+    static char tcl_sementara[256];
+    static char tk_sementara[256];
+    if (!getenv("KABATASK_TCL_LIB") && !getenv("KABATASK_TK_LIB") &&
+        access("/usr/lib/kabatask-c/skrip.tar.gz", R_OK) == 0) {
+        const char *dasar = getenv("XDG_RUNTIME_DIR");
+        if (!dasar || !*dasar)
+            dasar = "/tmp";
+        char folder[256], penanda[300];
+        snprintf(folder, sizeof folder, "%s/kabatask-c-skrip-%u", dasar,
+                 (unsigned)getuid());
+        snprintf(penanda, sizeof penanda, "%s/.siap", folder);
+
+        /* bongkar sekali saja; penanda mencegah pembongkaran berulang */
+        if (access(penanda, R_OK) != 0) {
+            char sementara[300], perintah[1024];
+            snprintf(sementara, sizeof sementara, "%s.tmp.%u", folder,
+                     (unsigned)getpid());
+            snprintf(perintah, sizeof perintah,
+                     "mkdir -p '%s' && tar xzf /usr/lib/kabatask-c/skrip.tar.gz "
+                     "-C '%s' && touch '%s/.siap' && "
+                     "{ rm -rf '%s'; mv '%s' '%s' 2>/dev/null || rm -rf '%s'; }",
+                     sementara, sementara, sementara,
+                     folder, sementara, folder, sementara);
+            if (system(perintah) != 0) {
+                fprintf(stderr, "gagal membongkar pustaka skrip Tcl/Tk\n");
+                return 1;
+            }
+        }
+        snprintf(tcl_sementara, sizeof tcl_sementara, "%s/tcl8.6", folder);
+        snprintf(tk_sementara, sizeof tk_sementara, "%s/tk8.6", folder);
+        setenv("KABATASK_TCL_LIB", tcl_sementara, 1);
+        setenv("KABATASK_TK_LIB", tk_sementara, 1);
+    }
+
     const char *tcl_lib = getenv("KABATASK_TCL_LIB");
     if (!tcl_lib && access("/usr/lib/kabatask-c/tcl8.6/init.tcl", R_OK) == 0)
         tcl_lib = "/usr/lib/kabatask-c/tcl8.6";
@@ -148,5 +187,6 @@ int main(int argc, char **argv)
 
     pk_ui_bebas(ui);
     Tcl_DeleteInterp(interp);
+
     return 0;
 }

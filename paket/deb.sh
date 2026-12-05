@@ -68,18 +68,22 @@ for kandidat in /usr/share/tcltk/tk8.6 /usr/share/tcl/tk8.6 /usr/share/tk8.6; do
     fi
 done
 
-if [ -n "$TCL_SKRIP" ]; then
+# Pustaka skrip dikemas jadi SATU berkas .tar.gz, bukan 346 berkas terpisah.
+# Alasannya: pemasang GUI (GDebi / PackageKit) menghitung dan mendaftarkan setiap
+# berkas satu per satu. Dengan 346 berkas, jendela pemasang tampak "macet" di
+# mesin tua. Dengan satu berkas, pemasangan selesai dalam hitungan detik.
+# Biner membongkarnya sendiri ke folder sementara saat dijalankan (lihat main.c).
+if [ -n "$TCL_SKRIP" ] && [ -n "$TK_SKRIP" ]; then
+    SEMENTARA=$(mktemp -d)
+    mkdir -p "$SEMENTARA/kabatask-c"
+    cp -a "$TCL_SKRIP" "$SEMENTARA/kabatask-c/tcl8.6"
+    cp -a "$TK_SKRIP" "$SEMENTARA/kabatask-c/tk8.6"
     mkdir -p "$AKAR/usr/lib/kabatask-c"
-    cp -a "$TCL_SKRIP" "$AKAR/usr/lib/kabatask-c/tcl8.6"
-    echo "pustaka Tcl dibawa: $TCL_SKRIP ($(du -sh "$TCL_SKRIP" | cut -f1))"
+    tar czf "$AKAR/usr/lib/kabatask-c/skrip.tar.gz" -C "$SEMENTARA/kabatask-c" tcl8.6 tk8.6
+    rm -rf "$SEMENTARA"
+    echo "pustaka skrip: satu berkas $(stat -c%s "$AKAR/usr/lib/kabatask-c/skrip.tar.gz") bita"
 else
-    echo "PERINGATAN: pustaka skrip Tcl tidak ditemukan, biner akan memakai milik sistem" >&2
-fi
-
-if [ -n "$TK_SKRIP" ]; then
-    mkdir -p "$AKAR/usr/lib/kabatask-c"
-    cp -a "$TK_SKRIP" "$AKAR/usr/lib/kabatask-c/tk8.6"
-    echo "pustaka Tk dibawa : $TK_SKRIP ($(du -sh "$TK_SKRIP" | cut -f1))"
+    echo "PERINGATAN: pustaka skrip Tcl/Tk tidak ditemukan, biner akan memakai milik sistem" >&2
 fi
 
 cat > "$AKAR/usr/share/applications/kabatask-c.desktop" <<'EOF'
