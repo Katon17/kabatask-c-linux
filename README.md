@@ -151,9 +151,22 @@ which is also in package libtcl8.6
 
 ### glibc
 
-Biner menuntut **glibc >= 2.35** (Ubuntu 22.04 / Mint 21 ke atas). Ini karena
-Tk memanggil `fmod`, yang pada glibc baru ber-versi `GLIBC_2.38`.
-`src/shim.c` menyediakan `fmod` sendiri sehingga ketergantungan itu hilang.
+Biner menuntut **glibc >= 2.35** (Ubuntu 22.04 / Mint 21 ke atas). Ada dua
+sumber tuntutan glibc 2.38 yang ditambal sendiri oleh `src/shim.c`:
+
+1. **`fmod`** — dipanggil dari dalam `libtk8.6.a` yang ditautkan statis.
+2. **`__isoc23_sscanf` / `__isoc23_fscanf` / `__isoc23_strtoull` / …** — sejak
+   glibc 2.38, header `<stdio.h>`/`<stdlib.h>` mengarahkan fungsi biasa ke
+   simbol C23 ini. Kode kita memakai `sscanf` dan `strtoull`, jadi tanpa tambalan
+   biner menuntut `GLIBC_2.38` dan **gagal jalan di Ubuntu 22.04 / Mint 21**
+   dengan pesan:
+
+   ```
+   version `GLIBC_2.38' not found
+   ```
+
+Tambalan ini wajib diulang kalau nanti memakai fungsi C23 lain (mis. `printf`
+varian `%b`, `strfromd`). Cara memeriksanya ada di bawah.
 
 Verifikasi:
 
