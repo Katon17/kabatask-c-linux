@@ -2,6 +2,7 @@
 #
 #   make            bangun biner kabatask-c (Tk dilink statis)
 #   make test       jalankan tes sampler + model (tanpa GUI)
+#   make uji-ui     uji antarmuka di X virtual (butuh Xvfb/DISPLAY)
 #   make banding    bandingkan sampler C dengan versi Python
 #   make asan       bangun dengan AddressSanitizer + UBSan lalu tes
 #   make deb        bungkus .deb (Tk dilink statis, dependensi minimal)
@@ -30,8 +31,9 @@ BINER     := bin/kabatask-c
 
 TEST      := tests/test_proc
 BANDING   := tests/banding
+UJI_UI    := tests/uji_ui
 
-.PHONY: semua test banding asan deb bersih bantu
+.PHONY: semua test banding uji-ui asan deb bersih bantu
 
 semua: $(BINER) $(TEST) $(BANDING)
 	@echo
@@ -58,6 +60,20 @@ test: $(TEST)
 banding: $(BANDING)
 	@./$(BANDING)
 
+$(UJI_UI): tests/uji_ui.c src/ui.c src/tkwrap.c $(INTI) src/*.h
+	@mkdir -p tests
+	$(CC) $(CFLAGS) -o $@ tests/uji_ui.c src/ui.c src/tkwrap.c $(INTI) $(TCL_INC) \
+	  -Wl,-Bstatic -ltk8.6 -ltcl8.6 -Wl,-Bdynamic $(X_LIBS)
+
+uji-ui: $(UJI_UI)
+	@if [ -z "$$DISPLAY" ]; then \
+	  echo "DISPLAY kosong. Jalankan X virtual dulu:"; \
+	  echo "  Xvfb :99 -screen 0 1280x800x24 &"; \
+	  echo "  DISPLAY=:99 make uji-ui"; \
+	  exit 1; \
+	fi
+	@./$(UJI_UI)
+
 # AddressSanitizer + UndefinedBehaviorSanitizer: wajib untuk kode C
 asan:
 	$(CC) -g -O1 -std=c11 -Wall -Wextra -Isrc -fsanitize=address,undefined \
@@ -70,7 +86,7 @@ deb: semua
 	@sh paket/deb.sh "$(VERSI)" "$(ARCH)"
 
 bersih:
-	rm -f $(TEST) $(BANDING) $(BINER)
+	rm -f $(TEST) $(BANDING) $(UJI_UI) $(BINER)
 	rm -rf paket/akar paket/kabatask-c_*.deb
 
 bantu:

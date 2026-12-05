@@ -20,10 +20,10 @@ jobs:
             build-essential libtcl8.6 libtk8.6 libx11-dev \
             libxft-dev libfontconfig1-dev xvfb
 
-      - name: Build (peringatan dianggap galat)
+      - name: Build biner (peringatan dianggap galat)
         run: make CFLAGS="-O2 -std=c11 -Wall -Wextra -Werror -Isrc"
 
-      - name: Tes sampler /proc
+      - name: Tes sampler /proc + model
         run: make test
 
       - name: Build dengan AddressSanitizer + UBSan
@@ -31,13 +31,8 @@ jobs:
           make bersih
           make asan
 
-      - name: Bangun biner rilis (Tk statis)
-        run: |
-          mkdir -p bin
-          gcc -O2 -std=c11 -o bin/kabatask-c prototipe.c \
-            -I/usr/include/tcl8.6 \
-            -Wl,-Bstatic -ltk8.6 -ltcl8.6 -Wl,-Bdynamic \
-            -lXft -lfontconfig -lX11 -lXss -lXext -lz -lm -ldl -lpthread
+      - name: Bangun ulang biner rilis (Tk statis)
+        run: make
 
       - name: Pastikan biner tidak butuh libtk/libtcl
         run: |
@@ -47,11 +42,24 @@ jobs:
           fi
           echo "OK: libtk/libtcl dilink statis"
 
-      - name: Jalankan biner di X virtual (asap)
+      - name: Uji antarmuka di X virtual
         run: |
           Xvfb :99 -screen 0 1280x800x24 >/dev/null 2>&1 &
           sleep 1
-          DISPLAY=:99 ./bin/kabatask-c
+          DISPLAY=:99 make uji-ui
+
+      - name: Biner bertahan hidup (jendela tidak langsung tertutup)
+        run: |
+          set +e
+          DISPLAY=:99 timeout 3 ./bin/kabatask-c > /tmp/uji.txt 2>&1
+          kode=$?
+          cat /tmp/uji.txt
+          if [ "$kode" = "124" ]; then
+            echo "OK: jendela bertahan sampai timeout"
+          else
+            echo "::error::biner keluar sendiri dengan kode $kode"
+            exit 1
+          fi
 
       - name: Bungkus .deb
         run: sh paket/deb.sh "$(cat VERSION)" amd64
