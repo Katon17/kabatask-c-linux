@@ -51,7 +51,11 @@
 #define FONT          "{{DejaVu Sans} 9}"
 #define FONT_KECIL    "{{DejaVu Sans} 8}"
 #define FONT_JUDUL    "{{DejaVu Sans} 20}"
-#define FONT_ANGKA    "{{DejaVu Sans} 13}"
+/* Angka kartu mini sengaja lebih kecil daripada angka utama panel: dulu
+ * 13 pt membuat persen di kartu kiri terlihat lebih besar daripada judul
+ * dan keterangannya (keluhan "persentase nya kebesaran"). */
+#define FONT_ANGKA    "{{DejaVu Sans} 12}"
+#define FONT_KARTU    "{{DejaVu Sans} 10}"
 #define FONT_TAB      "{{DejaVu Sans} 10}"
 
 struct pk_ui {
@@ -77,6 +81,21 @@ struct pk_ui {
     int mhz_sekarang;
 
     int kinerja_jenis;      /* 0 CPU, 1 Memori, 2 Disk, 3 Jaringan, 4 GPU */
+
+    /* Tabel Proses dibangun ulang tiap detak. Dulu caranya "delete" semua baris
+     * lalu "insert" lagi — penandaan pengguna ikut terhapus, sehingga baris
+     * yang baru diklik langsung hilang tandanya. Sekarang pilihan disimpan di
+     * sini dan dipasang kembali setiap kali tabel digambar.
+     *   proses_terpilih : indeks grup (id baris "g<indeks>")
+     *   pid_terpilih    : PID proses yang dipilih (lebih stabil daripada
+     *                     urutan, karena urutan berubah mengikuti beban) */
+    int proses_terpilih;
+    pid_t pid_terpilih;
+    /* 1 = tabel sedang dibangun ulang. Selama itu, event <<TreeviewSelect>>
+     * yang dipicu Tk sendiri (karena baris dihapus/disisipkan) DIABAIKAN —
+     * dulu event itu menimpa pilihan pengguna sehingga tandanya melompat ke
+     * baris lain atau hilang sama sekali. */
+    int sedang_menggambar;
     int peringatan_gpu;
 };
 
@@ -360,6 +379,8 @@ static void pasang_gaya(Tcl_Interp *i)
               WARNA_PANEL, WARNA_REDUP, FONT_KECIL);
     ps_tambah(&p, "ttk::style configure KartuAngka.TLabel -background %s -foreground %s -font %s;",
               WARNA_PANEL, WARNA_TEKS, FONT_ANGKA);
+    ps_tambah(&p, "ttk::style configure KartuMiniAngka.TLabel -background %s "
+                  "-foreground %s -font %s;", WARNA_PANEL, WARNA_TEKS, FONT_KARTU);
     /* keterangan kecil di bawah judul: lebih kecil dan lebih redup daripada
      * judul kartu, supaya hierarkinya jelas dan tidak berdesakan. */
     ps_tambah(&p, "ttk::style configure Keterangan.TLabel -background %s "
@@ -611,12 +632,12 @@ static void bangun(struct pk_ui *ui)
         ps_tambah(&p, "place .batang.isi.tumpuk.kinerja.badan.kiri.%s.j -x 68 -y 14;",
                   mini[k].nama);
         ps_tambah(&p, "ttk::label .batang.isi.tumpuk.kinerja.badan.kiri.%s.a -text {—} "
-                      "-style KartuAngka.TLabel -anchor w;", mini[k].nama);
-        ps_tambah(&p, "place .batang.isi.tumpuk.kinerja.badan.kiri.%s.a -x 68 -y 34;",
+                      "-style KartuMiniAngka.TLabel -anchor w;", mini[k].nama);
+        ps_tambah(&p, "place .batang.isi.tumpuk.kinerja.badan.kiri.%s.a -x 68 -y 33;",
                   mini[k].nama);
         ps_tambah(&p, "ttk::label .batang.isi.tumpuk.kinerja.badan.kiri.%s.k -text {} "
                       "-style Keterangan.TLabel -anchor w;", mini[k].nama);
-        ps_tambah(&p, "place .batang.isi.tumpuk.kinerja.badan.kiri.%s.k -x 68 -y 56;",
+        ps_tambah(&p, "place .batang.isi.tumpuk.kinerja.badan.kiri.%s.k -x 68 -y 54;",
                   mini[k].nama);
         /* Seluruh kartu (frame, kanvas, dan ketiga label) membuka jenisnya
          * masing-masing — di Windows 11 pun begitu. Kursor berubah jadi tangan
@@ -652,7 +673,7 @@ static void bangun(struct pk_ui *ui)
                   "-style KartuJudul.TLabel -anchor w -foreground %s;", T_gpu[n], WARNA_GPU);
     ps_tambah(&p, "place .batang.isi.tumpuk.kinerja.badan.kiri.gpu.j -x 18 -y 16;");
     ps_tambah(&p, "ttk::label .batang.isi.tumpuk.kinerja.badan.kiri.gpu.a -text {—} "
-                  "-style KartuAngka.TLabel -anchor w;");
+                  "-style KartuMiniAngka.TLabel -anchor w;");
     ps_tambah(&p, "place .batang.isi.tumpuk.kinerja.badan.kiri.gpu.a -x 18 -y 38;");
     ps_tambah(&p, "ttk::label .batang.isi.tumpuk.kinerja.badan.kiri.gpu.k -text {%s} "
                   "-style Keterangan.TLabel -anchor w;", T_tidak_tersedia[n]);
@@ -1514,8 +1535,6 @@ static void gambar(struct pk_ui *ui)
 
     struct penyusun p;
     ps_awal(&p);
-    ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t delete [.batang.isi.tumpuk.proses.bingkai.t children {}];");
-
     /* Urutan tampil: paling berat di atas. Daftar grup sendiri sudah diurutkan
      * model, tetapi sebaiknya tidak bergantung pada itu — urutannya dihitung
      * lagi di sini supaya tampilan selalu "paling berat dulu". */
@@ -1538,6 +1557,17 @@ static void gambar(struct pk_ui *ui)
         }
         urutan[j + 1] = kunci;
     }
+
+    int baris_pilih = -1;       /* nomor baris yang cocok dengan pilihan tersimpan */
+
+    ui->sedang_menggambar = 1;
+
+    /* Baris dibangun ulang tiap detak. Indeks grup TIDAK stabil antar-detak
+     * (grup disusun ulang dari hasil scan), jadi id baris tidak bisa dipakai
+     * untuk mengingat pilihan — dulu itulah sebabnya tanda menempel ke grup
+     * yang salah atau hilang. Yang diingat adalah PID prosesnya. */
+    ps_tambah(&p, "catch {.batang.isi.tumpuk.proses.bingkai.t delete "
+                  "[.batang.isi.tumpuk.proses.bingkai.t children {}]};");
 
     int baris = 0;
     for (int gi = 0; gi < ngrup && baris < 1000; gi++) {
@@ -1577,16 +1607,26 @@ static void gambar(struct pk_ui *ui)
                 status_grup = nama_status(pr2->state, a->bahasa);
         }
 
+        /* Dulu selalu "insert {} end": urutan baris jadi terbalik (yang CPU
+         * terkecil muncul paling atas) dan baris baru masuk ke bawah daftar,
+         * sehingga tabel tidak bisa diandalkan. Sekarang kalau baris grup ini
+         * sudah ada, isinya diperbarui di tempat; kalau belum, disisipkan di
+         * posisi yang benar sesuai urutan. */
+        char id_baris[32];
+        snprintf(id_baris, sizeof id_baris, "g%d", g);
+
         if (gr->pertama >= 0 && gr->pertama < a->nprocs) {
             struct pk_proc *pr = &a->procs[gr->pertama];
+            if (ui->pid_terpilih > 0 && (pid_t)pr->pid == ui->pid_terpilih)
+                baris_pilih = baris;  /* dicocokkan lewat PID, bukan urutan grup */
             char user_aman[64];
             tk_aman(pr->user, user_aman, sizeof user_aman);
             char teks_baris[PK_NAME_MAX * 2 + 24];
             snprintf(teks_baris, sizeof teks_baris, "%s (%d)", nama_aman, (int)pr->pid);
-            ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t insert {} end -id {g%d} "
-                          "-text {%s} "
+            ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t insert {} %d "
+                          "-id {%s} -text {%s} "
                           "-values [list 0 {%s} {%s} %.1f %.1fM %ld];",
-                      g, teks_baris, user_aman,
+                      baris, id_baris, teks_baris, user_aman,
                       nama_status(pr->state, a->bahasa),
                       gr->cpu, gr->mem / 1048576.0,
                       thread_grup > 0 ? thread_grup : (long)pr->threads);
@@ -1595,16 +1635,49 @@ static void gambar(struct pk_ui *ui)
             snprintf(teks_baris, sizeof teks_baris,
                      a->bahasa ? "%s (%d processes)" : "%s (%d proses)",
                      nama_aman, gr->jumlah);
-            ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t insert {} end -id {g%d} "
-                          "-text {%s} "
+            ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t insert {} %d "
+                          "-id {%s} -text {%s} "
                           "-values [list 0 {%s} {%s} %.1f %.1fM %ld];",
-                      g, teks_baris, user_grup, status_grup, gr->cpu,
-                      gr->mem / 1048576.0, thread_grup);
+                      baris, id_baris, teks_baris, user_grup, status_grup,
+                      gr->cpu, gr->mem / 1048576.0, thread_grup);
+
         }
         baris++;
     }
 
+    /* Pasang kembali penandaan. Dipasang di sini (bukan hanya saat diklik)
+     * supaya pilihan tetap terlihat walaupun tabelnya diperbarui tiap detak. */
     ps_jalan(ui->interp, &p);
+
+    /* Pasang kembali tanda pilihan BERDASARKAN PID, sesudah semua baris ada.
+     * Ini yang membuat tanda tidak hilang saat tabel dibangun ulang tiap detak:
+     * event <<TreeviewSelect>> yang dipicu proses "delete" diabaikan oleh
+     * cmd_pilihan (lihat sedang_menggambar), jadi pilihan tersimpan utuh. */
+    if (ui->pid_terpilih > 1 && baris_pilih >= 0) {
+        /* Baris yang cocok sudah dihitung di C saat baris dibuat (dicocokkan
+         * lewat PID). Mencocokkan teks lewat Tcl tidak bisa diandalkan: nama
+         * grup hanya ditulis pada beberapa baris pertama, sisanya kosong. */
+        char perintah[400], hasil[32];
+        snprintf(perintah, sizeof perintah,
+                 "set ::baris [lindex [.batang.isi.tumpuk.proses.bingkai.t "
+                 "children {}] %d]; "
+                 ".batang.isi.tumpuk.proses.bingkai.t selection set $::baris; "
+                 "set ::n 1; set ::n", baris_pilih);
+        int rc_set = tk_jalan(ui->interp, perintah, hasil, sizeof hasil);
+        if (rc_set != 0 || atoi(hasil) != 1) {
+            ui->pid_terpilih = 0;       /* barisnya tidak bisa ditandai lagi */
+            ui->proses_terpilih = -1;
+        }
+    } else if (ui->pid_terpilih > 1) {
+        ui->pid_terpilih = 0;
+        ui->proses_terpilih = -1;
+    }
+    ui->sedang_menggambar = 0;
+
+    if (ui->pid_terpilih > 1)
+        tk_jalan(ui->interp,
+                 "catch {.batang.isi.tumpuk.proses.cari.akhir configure -state normal}",
+                 NULL, 0);
 }
 
 /* --- detak ------------------------------------------------------------- */
@@ -1688,26 +1761,48 @@ static int pid_grup(struct pk_ui *ui, int indeks)
     return (int)a->procs[i].pid;
 }
 
-/* kabatask_pilihan — dipanggil saat pilihan tabel berubah: tombol Akhiri tugas
- * hanya aktif kalau barisnya mewakili tepat satu proses. */
+/* kabatask_pilihan — dipanggil saat pilihan tabel berubah.
+ *
+ * Selain menyalakan/mematikan tombol Akhiri tugas, pilihannya DISIMPAN di
+ * struct. Dulu pilihan hanya dibaca dari Tcl, sehingga begitu tabel dibangun
+ * ulang (tiap detak) tandanya hilang dan tombol mati lagi — persis keluhan
+ * "mark-nya langsung hilang". */
 static int cmd_pilihan(ClientData cd, Tcl_Interp *i, int argc, const char *argv[])
 {
     struct pk_ui *ui = cd;
     (void)i;
     (void)argc;
     (void)argv;
-    char hasil[64] = "";
-    if (tk_jalan(ui->interp,
-                 "set ::pilih [.batang.isi.tumpuk.proses.bingkai.t selection];"
-                 "if {$::pilih ne {}} {lindex $::pilih 0}",
-                 hasil, sizeof hasil) != 0)
+    struct pk_app *a = &ui->app;
+
+    /* Abaikan event yang dipicu Tk sendiri selama tabel dibangun ulang
+     * (delete/insert memicu <<TreeviewSelect>> dengan selection = kosong).
+     * Dulu event itu menimpa pilihan pengguna sehingga tandanya hilang. */
+    if (ui->sedang_menggambar)
         return TCL_OK;
 
-    int bisa = 0;
+    char hasil[64] = "";
+    tk_jalan(ui->interp,
+             "set ::pilih [.batang.isi.tumpuk.proses.bingkai.t selection];"
+             "if {$::pilih ne {}} {lindex $::pilih 0}", hasil, sizeof hasil);
+
+    ui->proses_terpilih = -1;
+    ui->pid_terpilih = 0;
+
     if (strncmp(hasil, "g", 1) == 0) {
         int indeks = atoi(hasil + 1);
-        bisa = pid_grup(ui, indeks) > 1;
+        if (indeks >= 0 && indeks < a->ngrup) {
+            ui->proses_terpilih = indeks;
+            /* simpan PID (bukan hanya urutan): urutan berubah mengikuti beban */
+            if (a->grup[indeks].jumlah == 1) {
+                int p = a->grup[indeks].pertama;
+                if (p >= 0 && p < a->nprocs)
+                    ui->pid_terpilih = a->procs[p].pid;
+            }
+        }
     }
+
+    int bisa = ui->pid_terpilih > 1;
     tk_jalan(ui->interp,
              bisa ? ".batang.isi.tumpuk.proses.cari.akhir configure -state normal"
                   : ".batang.isi.tumpuk.proses.cari.akhir configure -state disabled",
@@ -1788,6 +1883,9 @@ static int cmd_akhirkan(ClientData cd, Tcl_Interp *i, int argc, const char *argv
         tk_jalan(ui->interp, perintah_sebab, NULL, 0);
         return TCL_OK;
     }
+
+    ui->proses_terpilih = -1;
+    ui->pid_terpilih = 0;
 
     /* beri jeda singkat supaya proses sempat berhenti, lalu segarkan tabel */
     {

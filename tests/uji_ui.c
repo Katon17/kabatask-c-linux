@@ -406,6 +406,78 @@ int main(void)
         }
     }
 
+    /* ---- m14: penandaan baris bertahan setelah tabel digambar ulang ----
+     * Memakai proses tidur panjang (sleep 60) supaya barisnya pasti masih ada
+     * selama uji; menandai proses yang berumur pendek memang seharusnya
+     * kehilangan tandanya ketika prosesnya berakhir. */
+    {
+        Tcl_Eval(i, "kabatask_halaman 0");
+        Tcl_Eval(i, "update");
+        if (system("sh -c 'exec sleep 60' & echo $! > /tmp/uji_tanda.pid") == 0) {
+            char isi[32] = "";
+            FILE *f = fopen("/tmp/uji_tanda.pid", "r");
+            if (f) {
+                if (!fgets(isi, sizeof isi, f))
+                    isi[0] = '\0';
+                fclose(f);
+            }
+            int pid = atoi(isi);
+
+            /* tunggu barisnya muncul, lalu tandai (lewat event sungguhan) */
+            int terpilih = 0;
+            char salinan[64] = "";
+            for (int putaran = 0; putaran < 8 && !terpilih; putaran++) {
+                struct timespec j = {0, 250000000L};
+                nanosleep(&j, NULL);
+                pk_ui_detak(ui);
+                Tcl_Eval(i, "update");
+                char skrip[500];
+                snprintf(skrip, sizeof skrip,
+                         "set ::b {}; "
+                         "foreach r [.batang.isi.tumpuk.proses.bingkai.t children {}] {"
+                         "if {[string match {*(%d)} [.batang.isi.tumpuk.proses.bingkai.t "
+                         "item $r -text]]} {set ::b $r; break}}; "
+                         "if {$::b ne {}} {"
+                         ".batang.isi.tumpuk.proses.bingkai.t selection set $::b; "
+                         "update}; set ::b", pid);
+                if (Tcl_Eval(i, skrip) == TCL_OK && Tcl_GetStringResult(i)[0]) {
+                    terpilih = 1;
+                    snprintf(salinan, sizeof salinan, "%s", Tcl_GetStringResult(i));
+                }
+            }
+            snprintf(catatan, sizeof catatan, "pid=%d baris=%s", pid, salinan);
+            periksa("baris proses bisa ditandai", terpilih, catatan);
+
+            /* tiga detak: tabel dibangun ulang, tanda harus tetap di baris itu */
+            for (int k = 0; k < 3; k++) {
+                pk_ui_detak(ui);
+                Tcl_Eval(i, "update");
+            }
+            const char *sesudah = teks(i, ".batang.isi.tumpuk.proses.bingkai.t selection");
+            snprintf(catatan, sizeof catatan, "sebelum=%s sesudah=[%s] baris=%s", salinan,
+                     sesudah, teks(i, "llength "
+                                       "[.batang.isi.tumpuk.proses.bingkai.t "
+                                       "children {}]"));
+            periksa("penandaan bertahan setelah 3 detak (tidak hilang)",
+                    salinan[0] && strcmp(salinan, sesudah) == 0, catatan);
+            periksa("tombol Akhiri tugas tetap aktif setelah 3 detak",
+                    strcmp(teks(i, ".batang.isi.tumpuk.proses.cari.akhir cget -state"),
+                           "normal") == 0, "");
+
+            /* pilihan mengikuti PID: kalau prosesnya berakhir, tanda dilepas */
+            pk_akhiri_proses(pid, 0);
+            struct timespec j = {0, 400000000L};
+            nanosleep(&j, NULL);
+            pk_ui_detak(ui);
+            Tcl_Eval(i, "update");
+            snprintf(catatan, sizeof catatan, "selection=[%s]",
+                     teks(i, ".batang.isi.tumpuk.proses.bingkai.t selection"));
+            periksa("tanda dilepas otomatis setelah prosesnya berakhir",
+                    teks(i, ".batang.isi.tumpuk.proses.bingkai.t selection")[0] == '\0',
+                    catatan);
+        }
+    }
+
     pk_ui_bebas(ui);
     Tcl_DeleteInterp(i);
 
