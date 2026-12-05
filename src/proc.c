@@ -529,3 +529,257 @@ int pk_cpu_mhz_sekarang(void)
         return 0;
     return (int)(jumlah / n + 0.5);
 }
+
+/* --- GPU: pembaca sysfs, tanpa memanggil program luar ---------------------
+ *
+ * Kenapa sysfs: membaca berkas di /sys/class/drm dan /sys/class/hwmon tidak
+ * memakai CPU sama sekali dan tidak menambah dependensi — cocok dengan target
+ * "super ringan". Keterbatasan: hanya Intel (i915/xe) yang membuka statistik
+ * pemakaian; AMD dan NVIDIA tidak membukanya di sysfs, jadi untuk kartu itu
+ * yang dilaporkan hanya nama, driver, dan frekuensi kalau ada. Angka yang tidak
+ * terbaca ditulis -1 agar UI bisa jujur menampilkan "—".
+ */
+static int baca_angka(const char *jalur, long *keluar)
+{
+    FILE *f = fopen(jalur, "r");
+    if (!f)
+        return -1;
+    long v;
+    int ok = fscanf(f, "%ld", &v) == 1;
+    fclose(f);
+    if (!ok)
+        return -1;
+    *keluar = v;
+    return 0;
+}
+
+/* Cari berkas pertama yang cocok pola, ambil angkanya. */
+static int baca_angka_pola(const char *folder, const char *awalan, const char *akhiran,
+                           long *keluar)
+{
+    DIR *d = opendir(folder);
+    if (!d)
+        return -1;
+    struct dirent *e;
+    int hasil = -1;
+    char jalur[400];
+    while ((e = readdir(d))) {
+        if (strncmp(e->d_name, awalan, strlen(awalan)) != 0)
+            continue;
+        size_t n = strlen(e->d_name);
+        if (akhiran[0] && (n < strlen(akhiran) ||
+                           strcmp(e->d_name + n - strlen(akhiran), akhiran) != 0))
+            continue;
+        snprintf(jalur, sizeof jalur, "%s/%s", folder, e->d_name);
+        if (baca_angka(jalur, keluar) == 0)
+            hasil = 0;
+        break;
+    }
+    closedir(d);
+    return hasil;
+}
+
+void pk_read_gpuinfo(struct pk_gpuinfo *out)
+{
+    memset(out, 0, sizeof *out);
+    snprintf(out->vendor, sizeof out->vendor, "none");
+    out->pemakaian_pct = -1;
+    out->suhu_c = -1;
+    out->kipas_rpm = -1;
+    out->maks_mhz = -1;
+    out->kini_mhz = -1;
+
+    /* 1. cari kartu: /sys/class/drm/card0/device
+     * Akar boleh diganti lewat KABATASK_DRM supaya penguraiannya bisa diuji
+     * dengan pohon sysfs tiruan — tanpa itu bagian ini tidak pernah teruji. */
+    const char *akar = getenv("KABATASK_DRM");
+    if (!akar || !*akar)
+        akar = "/sys/class/drm";
+
+    char perangkat[220] = "";
+    DIR *d = opendir(akar);
+    if (d) {
+        struct dirent *e;
+        while ((e = readdir(d))) {
+            if (strncmp(e->d_name, "card", 4) != 0 || strchr(e->d_name, '-'))
+                continue;
+            char uji[400];
+            snprintf(uji, sizeof uji, "%.120s/%.60s/device/vendor", akar, e->d_name);
+            if (access(uji, R_OK) == 0) {
+                snprintf(perangkat, sizeof perangkat, "%.120s/%.60s/device", akar,
+                         e->d_name);
+                break;
+            }
+        }
+        closedir(d);
+    }
+    if (!perangkat[0]) {
+        snprintf(out->catatan, sizeof out->catatan,
+                 "Kartu grafis tidak ditemukan di /sys/class/drm");
+        return;
+    }
+    out->ada = 1;
+
+    /* 2. vendor: 0x8086 Intel, 0x1002 AMD, 0x10de NVIDIA */
+    char jalur[400], isi[256];
+    snprintf(jalur, sizeof jalur, "%s/vendor", perangkat);
+    FILE *f = fopen(jalur, "r");
+    isi[0] = '\0';
+    if (f) {
+        if (!fgets(isi, sizeof isi, f))
+            isi[0] = '\0';
+        fclose(f);
+    }
+    if (strstr(isi, "8086"))
+        snprintf(out->vendor, sizeof out->vendor, "Intel");
+    else if (strstr(isi, "1002"))
+        snprintf(out->vendor, sizeof out->vendor, "AMD");
+    else if (strstr(isi, "10de"))
+        snprintf(out->vendor, sizeof out->vendor, "NVIDIA");
+    else
+        snprintf(out->vendor, sizeof out->vendor, "lain");
+
+    /* 3. driver yang terpasang (symlink ke /sys/bus/pci/drivers/...) */
+    snprintf(jalur, sizeof jalur, "%s/driver", perangkat);
+    ssize_t n = readlink(jalur, isi, sizeof isi - 1);
+    if (n > 0) {
+        isi[n] = '\0';
+        const char *garis = strrchr(isi, '/');
+        snprintf(out->driver, sizeof out->driver, "%s", garis ? garis + 1 : isi);
+    } else {
+        snprintf(out->driver, sizeof out->driver, "-");
+    }
+
+    /* 4. nama kartu: utamakan nama produk PCI, jatuh ke vendor+driver */
+    snprintf(jalur, sizeof jalur, "%s/product_name", perangkat);
+    f = fopen(jalur, "r");
+    if (f) {
+        if (!fgets(out->nama, sizeof out->nama, f))
+            out->nama[0] = '\0';
+        fclose(f);
+        size_t l = strlen(out->nama);
+        if (l && out->nama[l - 1] == '\n')
+            out->nama[l - 1] = '\0';
+    }
+    if (!out->nama[0]) {
+        /* Intel i7-7600U memakai HD Graphics 620 */
+        snprintf(out->nama, sizeof out->nama, "%s %s", out->vendor,
+                 strcmp(out->driver, "i915") == 0 ? "integrated graphics" : "graphics");
+    }
+
+    /* 5. pemakaian GPU (hanya Intel i915 yang membukanya: busy % per 500 ms) */
+    long v;
+    char folder_i915[300];
+    snprintf(folder_i915, sizeof folder_i915, "%s/drm", perangkat);
+    long busy = -1;
+    char folder_gt[300], folder_gt0[320];
+    snprintf(folder_gt, sizeof folder_gt, "%.120s/card0/gt", akar);
+    snprintf(folder_gt0, sizeof folder_gt0, "%.120s/card0/gt/gt0", akar);
+    if (baca_angka_pola(folder_gt0, "gt_busy", "", &busy) == 0 ||
+        baca_angka_pola(folder_gt, "gt_busy", "", &busy) == 0) {
+        out->pemakaian_pct = (int)busy;
+    }
+
+    /* 6. frekuensi. Lokasinya berbeda antar-kernel:
+     *      lama : <perangkat>/gt_cur_freq_mhz
+     *      baru : <perangkat>/gt/gt0/rps_cur_freq_mhz
+     *    Jadi ketiga tempat dicoba berurutan. */
+    const char *nama_cur[] = {"gt_cur_freq_mhz", "rps_cur_freq_mhz",
+                              "rps_act_freq_mhz", NULL};
+    const char *nama_maks[] = {"gt_max_freq_mhz", "rps_max_freq_mhz", NULL};
+    const char *folder[] = {"", "/gt", "/gt/gt0"};
+    for (int f = 0; f < 3 && out->kini_mhz < 0; f++) {
+        for (int k = 0; nama_cur[k] && out->kini_mhz < 0; k++) {
+            snprintf(jalur, sizeof jalur, "%s%s/%s", perangkat, folder[f], nama_cur[k]);
+            if (baca_angka(jalur, &v) == 0)
+                out->kini_mhz = (int)v;
+        }
+    }
+    for (int f = 0; f < 3 && out->maks_mhz < 0; f++) {
+        for (int k = 0; nama_maks[k] && out->maks_mhz < 0; k++) {
+            snprintf(jalur, sizeof jalur, "%s%s/%s", perangkat, folder[f], nama_maks[k]);
+            if (baca_angka(jalur, &v) == 0)
+                out->maks_mhz = (int)v;
+        }
+    }
+
+    /* 7. memori GPU (i915: mem_info_vram_total / mem_info_vram_used, dalam bita;
+     *    Intel terintegrasi memakai memori sistem, jadi nilainya 0) */
+    snprintf(jalur, sizeof jalur, "%s/mem_info_vram_total", perangkat);
+    if (baca_angka(jalur, &v) == 0 && v > 0)
+        out->mem_total_mb = (int)(v / 1048576);
+    snprintf(jalur, sizeof jalur, "%s/mem_info_vram_used", perangkat);
+    if (baca_angka(jalur, &v) == 0 && v > 0)
+        out->mem_terpakai_mb = (int)(v / 1048576);
+
+    /* 8. suhu & kipas dari hwmon (millidegree / rpm) */
+    char folder_hwmon[300];
+    snprintf(folder_hwmon, sizeof folder_hwmon, "%s/hwmon", perangkat);
+    /* susunan nyata: <perangkat>/hwmon/hwmonN/temp1_input (satu tingkat lagi) */
+    char jalur_suhu[460];
+    snprintf(jalur_suhu, sizeof jalur_suhu, "%s/temp1_input", folder_hwmon);
+    v = 0;
+    if (baca_angka(jalur_suhu, &v) != 0 || v <= 0) {
+        DIR *h = opendir(folder_hwmon);
+        if (h) {
+            struct dirent *e;
+            while ((e = readdir(h))) {
+                if (strncmp(e->d_name, "hwmon", 5) != 0)
+                    continue;
+                snprintf(jalur_suhu, sizeof jalur_suhu, "%s/%.40s/temp1_input",
+                         folder_hwmon, e->d_name);
+                if (baca_angka(jalur_suhu, &v) == 0 && v > 0) {
+                    out->suhu_c = (int)(v / 1000);
+                    break;
+                }
+            }
+            closedir(h);
+        }
+    } else if (v > 0) {
+        out->suhu_c = (int)(v / 1000);
+    }
+    {
+        char jalur_kipas[460];
+        snprintf(jalur_kipas, sizeof jalur_kipas, "%s/fan1_input", folder_hwmon);
+        if (baca_angka(jalur_kipas, &v) == 0 && v > 0)
+            out->kipas_rpm = (int)v;
+    }
+    /* i915 sering menaruh suhu di /sys/class/hwmon/hwmonN (name = i915) */
+    if (out->suhu_c < 0) {
+        DIR *h = opendir("/sys/class/hwmon");
+        if (h) {
+            struct dirent *e;
+            while ((e = readdir(h)) && out->suhu_c < 0) {
+                if (strncmp(e->d_name, "hwmon", 5) != 0)
+                    continue;
+                char jalur_nama[400];
+                snprintf(jalur_nama, sizeof jalur_nama, "/sys/class/hwmon/%.40s/name",
+                         e->d_name);
+                FILE *fn = fopen(jalur_nama, "r");
+                if (!fn)
+                    continue;
+                char nm[40] = "";
+                if (!fgets(nm, sizeof nm, fn))
+                    nm[0] = '\0';
+                fclose(fn);
+                if (strncmp(nm, "i915", 4) != 0 && strncmp(nm, "xe", 2) != 0)
+                    continue;
+                snprintf(jalur, sizeof jalur,
+                         "/sys/class/hwmon/%.40s/temp1_input", e->d_name);
+                if (baca_angka(jalur, &v) == 0 && v > 0)
+                    out->suhu_c = (int)(v / 1000);
+            }
+            closedir(h);
+        }
+    }
+
+    /* 9. catatan supaya UI bisa menjelaskan yang tidak terbaca */
+    if (out->pemakaian_pct < 0)
+        snprintf(out->catatan, sizeof out->catatan,
+                 "Pemakaian GPU tidak dibuka driver %s di sysfs", out->driver);
+    else if (out->mem_total_mb == 0)
+        snprintf(out->catatan, sizeof out->catatan,
+                 "GPU terintegrasi memakai memori sistem");
+    else
+        snprintf(out->catatan, sizeof out->catatan, "terbaca dari sysfs");
+}

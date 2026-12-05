@@ -35,6 +35,24 @@ struct pk_proc {
 };
 
 /* --- keterangan prosesor (dibaca sekali, isinya tetap) --- */
+/* Data GPU (khusus GPU Intel lewat /sys/class/drm — tanpa dependensi).
+ * vendor "none" berarti tidak ditemukan. */
+struct pk_gpuinfo {
+    char vendor[24];                  /* "Intel", "AMD", "NVIDIA", ... */
+    char driver[40];                  /* driver yang terpasang */
+    char nama[80];                    /* nama GPU / kartu */
+    int ada;                          /* 1 = kartu ditemukan */
+    int pemakaian_pct;                /* -1 = tidak tersedia */
+    int mem_total_mb;                 /* memori total (dari i915, 0 = tak tahu) */
+    int mem_terpakai_mb;              /* memori terpakai (0 = tak tahu) */
+    int suhu_c;                       /* -1 = tidak terbaca */
+    int kipas_rpm;                    /* -1 = tidak terbaca */
+    int maks_mhz, kini_mhz;           /* -1 = tidak terbaca */
+    char catatan[120];                /* penjelasan kalau ada yang tidak terbaca */
+};
+
+void pk_read_gpuinfo(struct pk_gpuinfo *out);
+
 struct pk_cpuinfo {
     char model[80];                   /* "Intel(R) Core(TM) i7-7600U CPU @ 2.80GHz" */
     int inti;                         /* inti fisik */

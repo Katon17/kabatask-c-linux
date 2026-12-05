@@ -89,20 +89,42 @@ int main(void)
     periksa("nama proses bukan data tiruan",
             nama_pertama[0] && strncmp(nama_pertama, "p1", 2) != 0, nama_pertama);
 
-    /* PID tampil di ujung teks baris: "systemd (1)". */
+    /* PID tampil di ujung teks baris tunggal: "systemd (1)". Baris grup tidak
+     * punya PID ("node (2 proses)"), jadi kita cari baris yang benar-benar
+     * menampilkan PID lebih dulu — bukan mengambil angka dari jumlah proses. */
     int pid = 0;
+    char nama_baris[128] = "";
     {
-        const char *isi = teks(i, ".batang.isi.tumpuk.proses.bingkai.t item "
-                                  "[lindex [.batang.isi.tumpuk.proses.bingkai.t children {}] 0] -text");
-        const char *buka = strrchr(isi, '(');
-        if (buka)
+        int jumlah = angka(i, "llength [.batang.isi.tumpuk.proses.bingkai.t children {}]");
+        for (int k = 0; k < jumlah && pid == 0; k++) {
+            char skrip[300];
+            snprintf(skrip, sizeof skrip,
+                     ".batang.isi.tumpuk.proses.bingkai.t item [lindex "
+                     "[.batang.isi.tumpuk.proses.bingkai.t children {}] %d] -text", k);
+            const char *isi = teks(i, skrip);
+            const char *buka = strrchr(isi, '(');
+            if (!buka)
+                continue;
+            const char *tutup = strchr(buka, ')');
+            if (!tutup || tutup == buka + 1)
+                continue;
+            int semua_angka = 1;
+            for (const char *c = buka + 1; c < tutup; c++)
+                if (*c < '0' || *c > '9')
+                    semua_angka = 0;
+            if (!semua_angka)
+                continue;
             pid = atoi(buka + 1);
+            snprintf(nama_baris, sizeof nama_baris, "%.*s", (int)(buka - isi), isi);
+            while (nama_baris[0] && nama_baris[strlen(nama_baris) - 1] == ' ')
+                nama_baris[strlen(nama_baris) - 1] = '\0';
+        }
     }
-    snprintf(catatan, sizeof catatan, "pid=%d", pid);
+    snprintf(catatan, sizeof catatan, "pid=%d nama=%s", pid, nama_baris);
     periksa("kolom PID terisi", pid > 0, catatan);
 
     /* PID itu harus benar-benar ada di /proc, dan namanya cocok. */
-    {
+    if (pid > 0) {
         char jalur[64], comm[64] = {0};
         snprintf(jalur, sizeof jalur, "/proc/%d/comm", pid);
         FILE *f = fopen(jalur, "r");
@@ -114,18 +136,10 @@ int main(void)
             }
             fclose(f);
         }
-        char nama_saja[128];
-        snprintf(nama_saja, sizeof nama_saja, "%s", nama_pertama);
-        char *kurung = strrchr(nama_saja, '(');
-        if (kurung && kurung > nama_saja) {
-            char *ujung = kurung;
-            while (ujung > nama_saja && ujung[-1] == ' ')
-                ujung--;
-            *ujung = '\0';
-        }
-        snprintf(catatan, sizeof catatan, "/proc/%d/comm = %s", pid, comm[0] ? comm : "(tidak ada)");
+        snprintf(catatan, sizeof catatan, "/proc/%d/comm = %s vs [%s]", pid,
+                 comm[0] ? comm : "(tidak ada)", nama_baris);
         periksa("PID itu ada di /proc dan namanya cocok",
-                comm[0] != '\0' && strcmp(comm, nama_saja) == 0, catatan);
+                comm[0] != '\0' && strcmp(comm, nama_baris) == 0, catatan);
     }
 
     const char *user = teks(i, ".batang.isi.tumpuk.proses.bingkai.t set [lindex [.batang.isi.tumpuk.proses.bingkai.t children {}] 0] user");
@@ -264,6 +278,41 @@ int main(void)
         int balik = strcmp(teks(i, ".batang.sisi.dalam.kinerja.t cget -text"),
                            "Kinerja") == 0;
         periksa("ID mengembalikan seluruh teks", balik, "");
+    }
+
+    /* ---- m12: butir sidebar aktif berwarna biru (gaya SisiAktif) ---- */
+    {
+        Tcl_Eval(i, "kabatask_halaman 1");
+        Tcl_Eval(i, "update");
+        const char *gaya = teks(i, ".batang.sisi.dalam.kinerja.t cget -style");
+        snprintf(catatan, sizeof catatan, "gaya=%s", gaya);
+        periksa("butir sidebar aktif memakai gaya biru",
+                strcmp(gaya, "SisiAktif.TLabel") == 0, catatan);
+    }
+
+    /* ---- m12: judul panel ikut kartu yang diklik ---- */
+    {
+        Tcl_Eval(i, "kabatask_kinerja 1");
+        Tcl_Eval(i, "update");
+        const char *judul = teks(i, ".batang.isi.tumpuk.kinerja.j cget -text");
+        snprintf(catatan, sizeof catatan, "judul=%s", judul);
+        periksa("judul halaman ikut berubah saat kartu Memori diklik",
+                strcmp(judul, "Memori") == 0, catatan);
+        Tcl_Eval(i, "kabatask_kinerja 0");
+    }
+
+    /* ---- m12: halaman GPU tidak menyisakan grafik jenis lain ---- */
+    {
+        Tcl_Eval(i, "kabatask_kinerja 2");
+        Tcl_Eval(i, "update");
+        Tcl_Eval(i, "kabatask_kinerja 4");
+        Tcl_Eval(i, "update");
+        int item = angka(i,
+            "llength [.batang.isi.tumpuk.kinerja.badan.kanan.kotak.grafik find all]");
+        snprintf(catatan, sizeof catatan, "%d item di kanvas GPU", item);
+        periksa("kanvas GPU bersih (tidak menampilkan grafik Disk)",
+                item >= 0 && item <= 2, catatan);
+        Tcl_Eval(i, "kabatask_kinerja 0");
     }
 
     pk_ui_bebas(ui);
