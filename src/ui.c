@@ -1516,8 +1516,22 @@ static void gambar_kinerja(struct pk_ui *ui)
          * GPU menampilkan grafik yang bukan miliknya). */
         struct pk_gpuinfo *g = &ui->gpuinfo;
 
-        ps_tambah(&p, "%s.kanan.kotak.kiri configure -text {%s};", dasar,
-                  g->pemakaian_pct >= 0 ? T_persen[n] : T_tidak_terbaca[n]);
+        {
+            /* Judul kotak menyebut SUMBER angka, bukan hanya "% Pemakaian":
+             * pengguna berhak tahu apakah ini angka driver atau perkiraan. */
+            char judul_kotak[160];
+            if (g->pemakaian_pct < 0)
+                snprintf(judul_kotak, sizeof judul_kotak, "%s", T_tidak_terbaca[n]);
+            else if (g->sumber_pemakaian[0])
+                snprintf(judul_kotak, sizeof judul_kotak, "%s · %s", T_persen[n],
+                         g->sumber_pemakaian);
+            else
+                snprintf(judul_kotak, sizeof judul_kotak, "%s", T_persen[n]);
+            char judul_aman[220];
+            tk_aman(judul_kotak, judul_aman, sizeof judul_aman);
+            ps_tambah(&p, "%s.kanan.kotak.kiri configure -text {%s};", dasar,
+                      judul_aman);
+        }
         ps_tambah(&p, "%s.kanan.kotak.puncak configure -text {%s};", dasar,
                   g->pemakaian_pct >= 0 ? "100%" : "—");
 
@@ -1622,10 +1636,14 @@ static void gambar_kinerja(struct pk_ui *ui)
             snprintf(nilai[3], sizeof nilai[3], "%d%%", g->pemakaian_pct);
         else
             snprintf(nilai[3], sizeof nilai[3], "—");
-        snprintf(nilai[7], sizeof nilai[7], "%.60s",
-                 g->ada ? (g->catatan[0] ? g->catatan : "—")
-                        : (n ? "no graphics card found in /sys/class/drm"
-                             : "kartu grafis tidak ditemukan di /sys/class/drm"));
+        if (g->sumber_pemakaian[0] && g->catatan[0])
+            snprintf(nilai[7], sizeof nilai[7], "%.38s: %.38s",
+                     g->sumber_pemakaian, g->catatan);
+        else
+            snprintf(nilai[7], sizeof nilai[7], "%.70s",
+                     g->ada ? (g->catatan[0] ? g->catatan : "—")
+                            : (n ? "no graphics card found in /sys/class/drm"
+                                 : "kartu grafis tidak ditemukan di /sys/class/drm"));
 
         for (int k = 0; k < 8; k++) {
             ps_tambah(&p, "%s.%s.l configure -text {%s};", dasar_stat, urut[k], lbl[k]);

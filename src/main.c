@@ -103,9 +103,28 @@ int main(int argc, char **argv)
                    g.maks_mhz);
             printf("  suhu / kipas               : %d C / %d rpm\n", g.suhu_c,
                    g.kipas_rpm);
+            printf("  PMU i915 (perf)            : %s\n",
+                   g.pmu_ada ? "ada di /sys/bus/event_source/devices/i915"
+                             : "tidak ada");
+            {
+                long par = -1;
+                FILE *fp = fopen("/proc/sys/kernel/perf_event_paranoid", "r");
+                if (fp) {
+                    if (fscanf(fp, "%ld", &par) != 1)
+                        par = -1;
+                    fclose(fp);
+                }
+                printf("  perf_event_paranoid        : %ld%s\n", par,
+                       par > 0 ? "  (semua event perf ditutup untuk pengguna biasa)"
+                               : "");
+            }
+            printf("  RC6 residency              : %ld ms\n", g.rc6_ms);
+            printf("  sumber pemakaian           : %s\n",
+                   g.sumber_pemakaian[0] ? g.sumber_pemakaian : "belum ada");
             printf("  catatan                    : %s\n", g.catatan);
             pk_gpu_perkiraan(&g);
-            printf("  pemakaian setelah perkiraan: %d %%\n", g.pemakaian_pct);
+            printf("  pemakaian setelah perkiraan: %d %%  (%s)\n", g.pemakaian_pct,
+                   g.sumber_pemakaian[0] ? g.sumber_pemakaian : "-");
             printf("\nKalau angka di atas wajar, halamannya memang punya data;\n");
             printf("kalau semua nol, berarti mesin ini belum mencatat I/O apa pun.\n");
             return 0;

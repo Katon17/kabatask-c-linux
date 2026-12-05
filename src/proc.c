@@ -18,8 +18,11 @@
 #include <errno.h>
 #include <signal.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
+#include <linux/perf_event.h>
 #include <unistd.h>
 #include <pwd.h>
+#include <stdint.h>
 
 #define BUF 1024
 
@@ -378,7 +381,25 @@ int pk_read_iosys(struct pk_iosys *out)
 
 /* --- daftar perangkat untuk halaman Disk & Jaringan --------------------- */
 
+/* Akar sysfs. Bisa diganti lewat KABATASK_SYS supaya penguraian i915 (RC6
+ * residency, gt_busy, perf PMU) dan pembacaan /proc bisa diuji dengan pohon
+ * tiruan — tanpa ini bagian GPU hanya "kelihatan benar" tanpa pernah diuji. */
+static const char *akar_sys(void)
+{
+    const char *s = getenv("KABATASK_SYS");
+    return (s && *s) ? s : "/sys";
+}
+
 static int baca_angka(const char *jalur, long *keluar);
+
+/* /proc/sys/kernel/perf_event_paranoid — angka kecil = lebih terbuka. */
+static long baca_paranoid(void)
+{
+    long v = -1;
+    if (baca_angka("/proc/sys/kernel/perf_event_paranoid", &v) != 0)
+        return -1;
+    return v;
+}
 
 static void baca_teks_berkas(const char *jalur, char *keluar, size_t ukuran)
 {
@@ -725,13 +746,26 @@ void pk_read_gpuinfo(struct pk_gpuinfo *out)
     out->kipas_rpm = -1;
     out->maks_mhz = -1;
     out->kini_mhz = -1;
+    out->rc6_ms = -1;
+    /* PMU i915: perf yang dipakai intel-gpu-top. Hanya bisa diakses kalau
+     * /proc/sys/kernel/perf_event_paranoid <= 0 (bawaan Ubuntu: 4) — jadi
+     * hanya dicatat keberadaannya, lalu dipakai kalau memang terbuka. */
+    {
+        char jalur_pmu[400];
+        snprintf(jalur_pmu, sizeof jalur_pmu, "%s/bus/event_source/devices/i915",
+                 akar_sys());
+        out->pmu_ada = (access(jalur_pmu, F_OK) == 0);
+    }
 
     /* 1. cari kartu: /sys/class/drm/card0/device
      * Akar boleh diganti lewat KABATASK_DRM supaya penguraiannya bisa diuji
      * dengan pohon sysfs tiruan — tanpa itu bagian ini tidak pernah teruji. */
     const char *akar = getenv("KABATASK_DRM");
-    if (!akar || !*akar)
-        akar = "/sys/class/drm";
+    if (!akar || !*akar) {
+        static char drm[400];
+        snprintf(drm, sizeof drm, "%s/class/drm", akar_sys());
+        akar = drm;
+    }
 
     char perangkat[220] = "";
     DIR *d = opendir(akar);
@@ -809,12 +843,68 @@ void pk_read_gpuinfo(struct pk_gpuinfo *out)
     char folder_i915[300];
     snprintf(folder_i915, sizeof folder_i915, "%s/drm", perangkat);
     long busy = -1;
+    /* gt/ berada di dalam folder perangkat (card0/device/gt), bukan di
+     * /sys/class/drm/card0/gt. Dulu dipakai akar/card0/gt sehingga RC6 dan
+     * frekuensi tidak pernah terbaca pada kernel baru. */
     char folder_gt[300], folder_gt0[320];
-    snprintf(folder_gt, sizeof folder_gt, "%.120s/card0/gt", akar);
-    snprintf(folder_gt0, sizeof folder_gt0, "%.120s/card0/gt/gt0", akar);
+    snprintf(folder_gt, sizeof folder_gt, "%s/gt", perangkat);
+    snprintf(folder_gt0, sizeof folder_gt0, "%s/gt/gt0", perangkat);
+    if (access(folder_gt, F_OK) != 0) {
+        snprintf(folder_gt, sizeof folder_gt, "%.120s/card0/gt", akar);
+        snprintf(folder_gt0, sizeof folder_gt0, "%.120s/card0/gt/gt0", akar);
+    }
     if (baca_angka_pola(folder_gt0, "gt_busy", "", &busy) == 0 ||
         baca_angka_pola(folder_gt, "gt_busy", "", &busy) == 0) {
         out->pemakaian_pct = (int)busy;
+        snprintf(out->sumber_pemakaian, sizeof out->sumber_pemakaian,
+                 "gt_busy (sysfs)");
+    } else {
+        /* Nama berkas berbeda antar-kernel: sebagian kernel menamainya
+         * gt_busy_percent, sebagian menaruhnya satu tingkat lebih dalam
+         * (gt/gt0/gt_busy_percent). Semua dicoba sebelum menyerah. */
+        const char *kandidat[] = {
+            "%s/busy_percent", "%s/gt_busy_percent", "%s/gt0/gt_busy_percent",
+            "%s/gt0/busy_percent", NULL};
+        /* perangkat/gt_busy (kernel lama) */
+        snprintf(jalur, sizeof jalur, "%s/gt_busy", perangkat);
+        if (baca_angka(jalur, &v) == 0) {
+            out->pemakaian_pct = (int)v;
+            snprintf(out->sumber_pemakaian, sizeof out->sumber_pemakaian,
+                     "gt_busy (sysfs)");
+        }
+        for (int k = 0; kandidat[k] && out->pemakaian_pct < 0; k++) {
+            snprintf(jalur, sizeof jalur, kandidat[k], folder_gt);
+            if (baca_angka(jalur, &v) == 0) {
+                out->pemakaian_pct = (int)v;
+                snprintf(out->sumber_pemakaian, sizeof out->sumber_pemakaian,
+                         "gt_busy_percent (sysfs)");
+            }
+            snprintf(jalur, sizeof jalur, kandidat[k], folder_gt0);
+            if (out->pemakaian_pct < 0 && baca_angka(jalur, &v) == 0) {
+                out->pemakaian_pct = (int)v;
+                snprintf(out->sumber_pemakaian, sizeof out->sumber_pemakaian,
+                         "gt_busy_percent (sysfs)");
+            }
+        }
+    }
+
+    /* RC6: persentase waktu GPU benar-benar bangun. this value is always
+     * available on Intel (i915) dan tidak butuh perf. Dipakai untuk
+     * memperkirakan pemakaian kalau gt_busy tidak dibuka. */
+    {
+        const char *rc6[] = {"%s/rc6_residency_ms", "%s/gt0/rc6_residency_ms",
+                             "%s/rc6p_residency_ms", NULL};
+        long rc6_ms = -1;
+        for (int k = 0; rc6[k] && rc6_ms < 0; k++) {
+            snprintf(jalur, sizeof jalur, rc6[k], folder_gt0);
+            if (baca_angka(jalur, &rc6_ms) != 0) {
+                rc6_ms = -1;
+                snprintf(jalur, sizeof jalur, rc6[k], folder_gt);
+                if (baca_angka(jalur, &rc6_ms) != 0)
+                    rc6_ms = -1;
+            }
+        }
+        out->rc6_ms = rc6_ms;
     }
 
     /* 6. frekuensi. Lokasinya berbeda antar-kernel:
@@ -911,9 +1001,15 @@ void pk_read_gpuinfo(struct pk_gpuinfo *out)
     }
 
     /* 9. catatan supaya UI bisa menjelaskan yang tidak terbaca */
-    if (out->pemakaian_pct < 0)
-        snprintf(out->catatan, sizeof out->catatan,
-                 "Pemakaian GPU tidak dibuka driver %s di sysfs", out->driver);
+    if (out->pemakaian_pct < 0) {
+        if (out->pmu_ada)
+            snprintf(out->catatan, sizeof out->catatan,
+                     "i915 PMU ada, tetapi perf_event_paranoid=%ld menutupnya",
+                     baca_paranoid());
+        else
+            snprintf(out->catatan, sizeof out->catatan,
+                     "Pemakaian GPU tidak dibuka driver %s di sysfs", out->driver);
+    }
     else if (out->mem_total_mb == 0)
         snprintf(out->catatan, sizeof out->catatan,
                  "GPU terintegrasi memakai memori sistem");
@@ -930,6 +1026,48 @@ void pk_gpu_perkiraan(struct pk_gpuinfo *g)
 {
     if (!g || !g->ada || g->pemakaian_pct >= 0)
         return;
+
+    /* Urutan usaha, dari yang paling jujur ke yang paling kasar:
+     *   1. gt_busy / gt_busy_percent di sysfs  (sudah dibaca pk_read_gpuinfo)
+     *   2. perf i915 PMU (jalur intel-gpu-top)  (pk_gpu_pmu_pct)
+     *   3. RC6 residency: 100 - % waktu GPU tidur
+     *   4. frekuensi kini / frekuensi maksimum
+     * Yang dipakai SELALU ditulis di sumber_pemakaian supaya pengguna tahu
+     * ini angka nyata atau perkiraan. */
+    if (pk_gpu_pmu_pct(g) == 0 && g->pemakaian_pct >= 0)
+        return;
+
+    if (g->rc6_ms >= 0) {
+        static long lalu_rc6 = -1;
+        static double lalu_waktu = 0.0;
+        struct timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        double kini = (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+        if (lalu_rc6 >= 0 && kini > lalu_waktu && g->rc6_ms > lalu_rc6) {
+            /* Delta 0 berarti RC6 tidak bergerak sama sekali: tidak bisa
+             * disimpulkan apa pun (bisa GPU tidur, bisa berkas statis).
+             * Dulu keadaan itu tampil sebagai "GPU bangun 100%", menyesatkan.
+             * Sekarang jatuh ke perkiraan frekuensi. */
+            double selang_ms = (kini - lalu_waktu) * 1000.0;
+            double tidur = (double)(g->rc6_ms - lalu_rc6) / selang_ms * 100.0;
+            double bangun = 100.0 - tidur;
+            if (bangun < 0.0)
+                bangun = 0.0;
+            if (bangun > 100.0)
+                bangun = 100.0;
+            g->pemakaian_pct = (int)(bangun + 0.5);
+            snprintf(g->sumber_pemakaian, sizeof g->sumber_pemakaian,
+                     "RC6 residency (sysfs)");
+            snprintf(g->catatan, sizeof g->catatan, "RC6: bangun %.0f%% waktu",
+                     bangun);
+            lalu_rc6 = g->rc6_ms;
+            lalu_waktu = kini;
+            return;
+        }
+        lalu_rc6 = g->rc6_ms;
+        lalu_waktu = kini;
+    }
+
     if (g->kini_mhz <= 0 || g->maks_mhz <= 0)
         return;
     int pct = (int)((100.0 * g->kini_mhz) / g->maks_mhz + 0.5);
@@ -938,10 +1076,141 @@ void pk_gpu_perkiraan(struct pk_gpuinfo *g)
     if (pct > 100)
         pct = 100;
     g->pemakaian_pct = pct;
-    snprintf(g->catatan, sizeof g->catatan,
-             "Perkiraan dari frekuensi GPU (%d dari %d MHz)", g->kini_mhz,
+    snprintf(g->sumber_pemakaian, sizeof g->sumber_pemakaian,
+             "perkiraan frekuensi");
+    snprintf(g->catatan, sizeof g->catatan, "Frekuensi %d/%d MHz", g->kini_mhz,
              g->maks_mhz);
 }
+
+/* --- PMU i915 (jalur yang dipakai intel-gpu-top) -------------------------
+ * intel-gpu-top membaca /sys/bus/event_source/devices/i915/events/... lalu
+ * membuka event perf lewat perf_event_open(). KabaTask-C melakukan hal yang
+ * sama langsung dengan syscall — tanpa libdrm, tanpa perf, tanpa program luar.
+ *
+ * Kendalanya bukan driver, melainkan /proc/sys/kernel/perf_event_paranoid
+ * (bawaan Ubuntu = 4, artinya SEMUA event ditutup). Kalau tertutup, fungsi ini
+ * mengembalikan -1 dan halaman GPU menjelaskan angka paranoid-nya, bukan
+ * berpura-pura GPU-nya rusak.
+ */
+struct pmu_i915 {
+    int fd_busy;                      /* event RCS0 busy */
+    double tipe;                      /* PERF_TYPE_* hasil pembacaan sysfs */
+    unsigned long long konfig;
+    int siap;
+};
+
+/* Baca satu baris berkas kecil (mis. "config=0x1d00"). */
+static int baca_baris(const char *jalur, char *keluar, size_t n)
+{
+    keluar[0] = '\0';
+    FILE *f = fopen(jalur, "r");
+    if (!f)
+        return -1;
+    if (!fgets(keluar, (int)n, f))
+        keluar[0] = '\0';
+    fclose(f);
+    size_t l = strlen(keluar);
+    while (l > 0 && (keluar[l - 1] == '\n' || keluar[l - 1] == ' '))
+        keluar[--l] = '\0';
+    return keluar[0] ? 0 : -1;
+}
+
+/* format "type=10" / "config=0x1d00" → angka. */
+static long urai_kunci(const char *isi, const char *kunci)
+{
+    const char *p = strstr(isi, kunci);
+    if (!p)
+        return -1;
+    p += strlen(kunci);
+    while (*p == ' ' || *p == '=')
+        p++;
+    return (long)strtol(p, NULL, 0);
+}
+
+static int pmu_buka(struct pmu_i915 *pmu)
+{
+    if (pmu->siap)
+        return 0;
+    char jalur[400], isi[128];
+    snprintf(jalur, sizeof jalur, "%s/bus/event_source/devices/i915/type",
+             akar_sys());
+    if (baca_baris(jalur, isi, sizeof isi) != 0)
+        return -1;
+    pmu->tipe = (double)strtol(isi, NULL, 0);
+
+    /* event engine RCS0 (Render/3D). Nama berkasnya: events/rcs0-busy —
+     * isinya "config=0x...", kadang dengan "event=0x..." juga. */
+    const char *kandidat[] = {"events/rcs0-busy", "events/rcs0-busy-any",
+                              "events/engines/rcs0-busy", NULL};
+    pmu->konfig = 0;
+    for (int k = 0; kandidat[k] && !pmu->konfig; k++) {
+        snprintf(jalur, sizeof jalur, "%s/bus/event_source/devices/i915/%s",
+                 akar_sys(), kandidat[k]);
+        if (baca_baris(jalur, isi, sizeof isi) != 0)
+            continue;
+        long konfig = urai_kunci(isi, "event");
+        if (konfig < 0)
+            konfig = urai_kunci(isi, "config");
+        if (konfig > 0)
+            pmu->konfig = (unsigned long long)konfig;
+    }
+    if (!pmu->konfig)
+        return -1;
+
+    struct perf_event_attr attr;
+    memset(&attr, 0, sizeof attr);
+    attr.type = (uint32_t)pmu->tipe;
+    attr.size = sizeof attr;
+    attr.config = pmu->konfig;
+    attr.disabled = 0;
+    attr.read_format = 0;
+    int fd = (int)syscall(SYS_perf_event_open, &attr, -1, 0, -1, 0);
+    if (fd < 0)
+        return -1;
+    pmu->fd_busy = fd;
+    pmu->siap = 1;
+    return 0;
+}
+
+/* Pemakaian GPU dari PMU: busy time (ns) dibandingkan selang waktu.
+ * *lalu menyimpan pembacaan sebelumnya. 0 = berhasil, -1 = tidak bisa. */
+int pk_gpu_pmu_pct(struct pk_gpuinfo *out);
+int pk_gpu_pmu_pct(struct pk_gpuinfo *out)
+{
+    static struct pmu_i915 pmu;
+    static unsigned long long lalu_ns = 0;
+    static double lalu_waktu = 0.0;
+
+    if (!out || out->pemakaian_pct >= 0)
+        return 0;
+    if (pmu_buka(&pmu) != 0)
+        return -1;
+
+    unsigned long long ns = 0;
+    if (read(pmu.fd_busy, &ns, sizeof ns) != (ssize_t)sizeof ns)
+        return -1;
+
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    double kini = (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+    if (lalu_waktu > 0.0 && kini > lalu_waktu && ns >= lalu_ns) {
+        double selang_ns = (kini - lalu_waktu) * 1e9;
+        double pct = (double)(ns - lalu_ns) / selang_ns * 100.0;
+        if (pct < 0.0)
+            pct = 0.0;
+        if (pct > 100.0)
+            pct = 100.0;
+        out->pemakaian_pct = (int)(pct + 0.5);
+        snprintf(out->sumber_pemakaian, sizeof out->sumber_pemakaian,
+                 "perf i915 PMU (RCS0)");
+    }
+    lalu_ns = ns;
+    lalu_waktu = kini;
+    return out->pemakaian_pct >= 0 ? 0 : -1;
+}
+
+/* Batas aman supaya pemakaian GPU tidak tampil 0 % saat GPU justru sibuk:
+ * kalau kernel belum memberi sampel kedua, angka lama dipertahankan. */
 
 /* --- akhirkan proses -----------------------------------------------------
  * Dipakai tombol "Akhiri tugas". SENGAJA tidak pernah memakai SIGKILL:

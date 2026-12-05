@@ -221,8 +221,10 @@ static void tes_perangkat_dan_gpu(void)
         pk_gpu_perkiraan(&g);
         PERIKSA(g.pemakaian_pct >= 0 && g.pemakaian_pct <= 100,
                 "perkiraan GPU terisi dari frekuensi (%d%%)", g.pemakaian_pct);
-        PERIKSA(strstr(g.catatan, "Perkiraan") != NULL,
-                "catatan menyebut perkiraan (%s)", g.catatan);
+        PERIKSA(strstr(g.sumber_pemakaian, "perkiraan") != NULL ||
+                    strstr(g.sumber_pemakaian, "RC6") != NULL ||
+                    strstr(g.sumber_pemakaian, "PMU") != NULL,
+                "sumber angka GPU ditulis (%s)", g.sumber_pemakaian);
     } else {
         printf("  (GPU: pemakaian langsung terbaca atau frekuensi tidak "
                "tersedia — perkiraan tidak dipakai)\n");
@@ -248,6 +250,73 @@ static void tes_waktu_aktif_disk(void)
     }
 }
 
+/* m16: pengguna melaporkan "Pemakaian GPU tidak dibuka driver i915" padahal
+ * intel-gpu-top jalan (jadi driver sehat, hanya jalur bacanya berbeda).
+ * Uji ini membangun pohon sysfs tiruan seperti kernel baru (i915 PMU ada,
+ * gt_busy tidak ada, RC6 ada) lalu memastikan KabaTask-C memakai jalur lain. */
+static void tulis_berkas(const char *jalur, const char *isi)
+{
+    FILE *f = fopen(jalur, "w");
+    if (!f)
+        return;
+    fputs(isi, f);
+    fclose(f);
+}
+
+static void tes_gpu_jalur_lain(void)
+{
+    const char *akar = "/tmp/kaba-uji-sys";
+    char perintah[512];
+    snprintf(perintah, sizeof perintah,
+             "rm -rf %s && mkdir -p %s/class/drm/card0/device/gt/gt0 "
+             "%s/bus/event_source/devices/i915/events %s/class/drm/driver-i915",
+             akar, akar, akar, akar);
+    if (system(perintah) != 0) {
+        printf("  (pohon sysfs tiruan gagal dibuat, uji GPU dilewati)\n");
+        return;
+    }
+    char jalur[600];
+    snprintf(jalur, sizeof jalur, "%s/class/drm/card0/device/vendor", akar);
+    tulis_berkas(jalur, "0x8086\n");
+    snprintf(jalur, sizeof jalur, "%s/class/drm/card0/device/product_name", akar);
+    tulis_berkas(jalur, "Intel(R) HD Graphics 620\n");
+    snprintf(jalur, sizeof jalur, "%s/class/drm/card0/device/driver", akar);
+    (void)system("ln -sfn /tmp/kaba-uji-sys/class/drm/driver-i915 "
+                 "/tmp/kaba-uji-sys/class/drm/card0/device/driver");
+    snprintf(jalur, sizeof jalur, "%s/class/drm/card0/device/gt/gt0/"
+                                  "rps_cur_freq_mhz", akar);
+    tulis_berkas(jalur, "800\n");
+    snprintf(jalur, sizeof jalur, "%s/class/drm/card0/device/gt/gt0/"
+                                  "rps_max_freq_mhz", akar);
+    tulis_berkas(jalur, "1000\n");
+    snprintf(jalur, sizeof jalur, "%s/bus/event_source/devices/i915/type", akar);
+    tulis_berkas(jalur, "10\n");
+
+    setenv("KABATASK_SYS", akar, 1);
+    setenv("KABATASK_DRM", "/tmp/kaba-uji-sys/class/drm", 1);
+
+    struct pk_gpuinfo g;
+    pk_read_gpuinfo(&g);
+    PERIKSA(g.ada == 1, "kartu ditemukan di pohon sysfs tiruan");
+    PERIKSA(strcmp(g.vendor, "Intel") == 0, "vendor terbaca (%s)", g.vendor);
+    PERIKSA(g.kini_mhz == 800 && g.maks_mhz == 1000,
+            "frekuensi dari folder perangkat (%d/%d MHz)", g.kini_mhz, g.maks_mhz);
+    PERIKSA(g.pmu_ada == 1, "PMU i915 terdeteksi (jalur intel-gpu-top)");
+    PERIKSA(g.pemakaian_pct < 0, "pemakaian belum terbaca sebelum perkiraan");
+    PERIKSA(strstr(g.catatan, "perf_event_paranoid") != NULL ||
+                strstr(g.catatan, "tidak dibuka") != NULL,
+            "catatan menjelaskan kendalanya (%s)", g.catatan);
+
+    pk_gpu_perkiraan(&g);
+    PERIKSA(g.pemakaian_pct >= 0, "pemakaian terisi lewat jalur lain (%d%%)",
+            g.pemakaian_pct);
+    PERIKSA(g.sumber_pemakaian[0] != 0, "sumber angka ditulis terang-terangan (%s)",
+            g.sumber_pemakaian);
+
+    unsetenv("KABATASK_SYS");
+    unsetenv("KABATASK_DRM");
+}
+
 int main(void)
 {
     printf("KabaTask-C — tes sampler /proc\n");
@@ -260,6 +329,7 @@ int main(void)
     tes_nama_aneh();
     tes_perangkat_dan_gpu();
     tes_waktu_aktif_disk();
+    tes_gpu_jalur_lain();
 
     printf("\n");
     if (gagal) {

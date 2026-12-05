@@ -47,7 +47,7 @@ sudo apt install build-essential libtcl8.6 libtk8.6 libx11-dev \
                  libxft-dev libfontconfig1-dev xvfb
 
 make            # bangun tes + pembanding
-make test       # 49 asersi, tanpa GUI
+make test       # 57 asersi, tanpa GUI
 make banding    # bandingkan sampler C dengan versi Python
 make asan       # tes dengan AddressSanitizer + UBSan
 make deb        # bungkus .deb (Tk statis, dependensi minimal)
@@ -78,7 +78,7 @@ src/ui.h          pk_ui_init / pk_ui_detak / pk_ui_jeda / pk_ui_bebas
 src/tkwrap.c      pembungkus Tcl_Eval supaya galat Tcl tidak mematikan program
 src/main.c        titik masuk: --versi, --ukur, --ukur-saja, detak 1000 ms
 src/shim.c        fmod sendiri → glibc minimum 2.35
-tests/test_proc.c 49 asersi: rumus CPU, parsing nama, PSS <= RSS, scan, perangkat Disk/Jaringan, waktu aktif disk
+tests/test_proc.c 57 asersi: rumus CPU, parsing nama, PSS <= RSS, scan, perangkat Disk/Jaringan, waktu aktif disk
 tests/banding.c   pembanding keluaran dengan versi Python
 paket/deb.sh      pembungkus .deb dengan dependensi minimal
 HASIL-UKUR.md     semua angka perbandingan Python vs C
@@ -220,6 +220,7 @@ Dibuat di Semarang oleh **Katon Bagaskoro**, dengan bantuan 19 model AI.
 
 | Versi | Isi |
 | ----- | --- |
+| `1.0.0-m16` | **GPU: beda jalur baca, bukan GPU rusak.** Pesan lama "tidak dibuka driver i915" menyesatkan: pada kernel baru angka pemakaian tidak ada di `gt_busy`, tetapi ada di **i915 PMU (perf)** — jalur yang dipakai `intel-gpu-top` — dan di **RC6 residency**. KabaTask-C sekarang mencoba empat jalur berurutan: `gt_busy`/`gt_busy_percent` di sysfs → `perf_event_open` pada PMU i915 (syscall langsung, tanpa libdrm/perf) → RC6 → frekuensi. Sumber angkanya ditulis di judul kotak ("% Pemakaian · RC6 residency") dan di baris Catatan. Diperbaiki juga: folder `gt/` dibaca dari `card0/device/gt` (sebelumnya `card0/gt`, sehingga RC6/frekuensi tidak pernah terbaca), dan `--periksa` kini menampilkan keberadaan PMU, `perf_event_paranoid`, serta RC6. |
 | `1.0.0-m15` | **Halaman Disk, Jaringan, dan GPU tidak lagi kosong.** Dulu ketiganya hanya menaruh dua-tiga baris teks di tengah kanvas sehingga tampak rusak. Sekarang Disk dan Jaringan punya **grafik area 60 detik** dengan skala sendiri (dulu nilai kB/dtk dinormalkan ke 100 sehingga grafik menempel di garis dasar), daftar perangkat nyata (nama + model + total I/O dari `/sys/block` dan `/proc/net/dev`), baris **Waktu aktif** dari `io_ticks` `/proc/diskstats`, dan keterangan jelas kalau memang belum ada lalu lintas. GPU: kalau driver tidak membuka `gt_busy`, pemakaian **diperkirakan dari frekuensi** (ditulis terang-terangan sebagai perkiraan) sehingga grafiknya terisi, dan baris "Pemakaian" tidak lagi berisi "—". Sekalian diperbaiki: `-nan%` pada Waktu aktif (variabel lokal menutupi selang waktu), dan `--periksa` untuk mencetak angka mentah `/proc`/`/sys` saat ada yang mencurigakan. |
 | `1.0.0-m14` | **Penandaan baris bertahan.** Dulu setiap detak (1 detik) tabel dihapus lalu dibangun ulang, dan event `<<TreeviewSelect>>` yang dipicu proses `delete` menimpa pilihan pengguna — akibatnya tanda biru hilang seketika dan tombol **Akhiri tugas** mati lagi. Sekarang pilihan diingat sebagai **PID** (bukan indeks baris, yang berubah tiap detak), event selama penggambaran diabaikan, dan tanda dipasang ulang berdasarkan nomor baris hasil pencocokan PID. Sekalian diperbaiki: baris tabel yang tertimpa perintah `item` untuk baris yang sudah dihapus (sebagian baris tidak pernah muncul). **Angka kartu diperkecil**: persen di kartu mini 10 pt dan angka panel 12 pt (dulu 13 pt sehingga persen terlihat lebih besar daripada judulnya). |
 | `1.0.0-m13` | Keterangan kanan atas mengikuti halaman: CPU → nama prosesor, Memori → memori fisik, Disk → perangkat disk, Jaringan → adapter, GPU → nama kartu (dulu selalu nama CPU sehingga terkesan halamannya tidak berganti). Tombol **Akhiri tugas** dengan konfirmasi, SIGTERM (bukan SIGKILL), menolak PID 1 dan dirinya sendiri; tidak aktif sampai ada baris dipilih. Panel Disk/Jaringan berisi keterangan perangkat, bukan grafik kosong. Label GPU tidak lagi dobel, keterangan kecil di kartu diperkecil dan diredupkan. `tk_aman()` mempertahankan baris baru (dulu diganti `_` sehingga teks berbaris jadi satu baris aneh). |

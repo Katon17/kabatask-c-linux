@@ -48,6 +48,11 @@ struct pk_gpuinfo {
     int suhu_c;                       /* -1 = tidak terbaca */
     int kipas_rpm;                    /* -1 = tidak terbaca */
     int maks_mhz, kini_mhz;           /* -1 = tidak terbaca */
+    char sumber_pemakaian[40];        /* asal angka: "gt_busy (sysfs)",
+                                       * "perf (i915 PMU)", "perkiraan frekuensi" */
+    long rc6_ms;                      /* RC6 residency (ms) — waktu GPU tidur;
+                                       * -1 = tidak tersedia */
+    int pmu_ada;                      /* 1 = /sys/bus/event_source/devices/i915 ada */
     char catatan[120];                /* penjelasan kalau ada yang tidak terbaca */
 };
 
@@ -57,6 +62,11 @@ void pk_read_gpuinfo(struct pk_gpuinfo *out);
  * perkiraan dari frekuensi (kini/maks)dan tulis asal-usulnya di catatan.
  * Tidak melakukan apa-apa kalau pemakaian sudah terbaca atau frekuensi kosong. */
 void pk_gpu_perkiraan(struct pk_gpuinfo *out);
+
+/* Pemakaian GPU lewat perf_event_open pada PMU i915 — jalur yang dipakai
+ * intel-gpu-top. Berhasil kalau /proc/sys/kernel/perf_event_paranoid <= 0.
+ * 0 = angka terisi, -1 = tidak diizinkan / tidak tersedia. */
+int pk_gpu_pmu_pct(struct pk_gpuinfo *out);
 
 struct pk_cpuinfo {
     char model[80];                   /* "Intel(R) Core(TM) i7-7600U CPU @ 2.80GHz" */
