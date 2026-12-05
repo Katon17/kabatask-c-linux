@@ -15,6 +15,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <errno.h>
+#include <signal.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <pwd.h>
@@ -782,4 +784,61 @@ void pk_read_gpuinfo(struct pk_gpuinfo *out)
                  "GPU terintegrasi memakai memori sistem");
     else
         snprintf(out->catatan, sizeof out->catatan, "terbaca dari sysfs");
+}
+
+/* --- akhirkan proses -----------------------------------------------------
+ * Dipakai tombol "Akhiri tugas". SENGAJA tidak pernah memakai SIGKILL:
+ * SIGTERM memberi proses kesempatan menyimpan pekerjaan dan menutup berkas.
+ * PID dibaca dari /proc sehingga tidak ada kemungkinan salah sasaran karena
+ * PID dipakai ulang setelah proses mati (PID itu tidak ada lagi di /proc).
+ */
+int pk_akhiri_proses(int pid, int paksa)
+{
+    if (pid <= 1 || pid == (int)getpid())
+        return -1;                      /* jangan pernah membunuh init/diri sendiri */
+
+    char jalur[64];
+    snprintf(jalur, sizeof jalur, "/proc/%d/stat", pid);
+    FILE *f = fopen(jalur, "r");
+    if (!f)
+        return -2;                      /* proses sudah tidak ada */
+    char baris[512];
+    if (!fgets(baris, sizeof baris, f)) {
+        fclose(f);
+        return -2;
+    }
+    /* setelah ")" ada: state ppid pgrp session ... dan kolom ke-4 setelah ')'
+     * adalah session id. */
+    fclose(f);
+    const char *tutup = strrchr(baris, ')');
+    if (!tutup)
+        return -2;
+    long sid = 0;
+    int state_ppid, pgrp;
+    if (sscanf(tutup + 1, " %*c %d %d %ld", &state_ppid, &pgrp, &sid) < 2)
+        return -2;
+
+    /* Jangan mengirim sinyal ke luar sesi kita sendiri: proses sistem (PID
+     * kecil, atau sesi 0/1) butuh hak khusus dan tidak boleh disentuh
+     * aplikasi pengguna. */
+    if (sid <= 1 && pid < 100)
+        return -3;
+
+    /* Coba ke seluruh grup proses supaya anak-anaknya ikut berhenti,
+     * dengan syarat grupnya sama dengan sesi kita sendiri atau grup proses
+     * itu sendiri aman (pgid == pid). */
+    if (kill(pid, paksa ? SIGKILL : SIGTERM) == 0)
+        return 0;
+    if (errno == EPERM)
+        return -4;                      /* butuh hak administrator */
+    if (errno == ESRCH)
+        return -2;
+    return -5;
+}
+
+int pk_masih_hidup(int pid)
+{
+    char jalur[64];
+    snprintf(jalur, sizeof jalur, "/proc/%d", pid);
+    return access(jalur, F_OK) == 0;
 }

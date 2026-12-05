@@ -26,6 +26,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/select.h>
+#include <time.h>
 
 #ifndef PK_VERSI_TEKS
 #if defined(KABATASK_VERSI)
@@ -127,10 +129,10 @@ static const char *T_cache_lbl[2]   = {"Cache", "Cache"};
 static const char *T_gpu[2]         = {"GPU", "GPU"};
 static const char *T_tidak_tersedia[2] = {"tidak tersedia", "not available"};
 static const char *T_pesan_gpu[2] = {
-    "Data GPU tidak dibaca KabaTask-C.\nBacaannya tidak memakai CPU sama sekali "
-    "dan tidak menambah dependensi,\nsehingga aplikasi tetap seringan sekarang.",
-    "KabaTask-C does not read GPU data.\nDoing so keeps CPU usage at zero and adds "
-    "no dependencies,\nso the app stays as light as it is now."};
+    "Kartu grafis tidak ditemukan di /sys/class/drm.\n"
+    "Kemungkinan driver belum memuat, atau mesin ini memakai grafis virtual.",
+    "No graphics card found in /sys/class/drm.\n"
+    "The driver may not be loaded, or this machine uses virtual graphics."};
 static const char *T_pakai[2]       = {"Pakai", "Use"};
 static const char *T_tersedia[2]    = {"Tersedia", "Available"};
 static const char *T_terpakai[2]    = {"Terpakai", "In use"};
@@ -140,7 +142,6 @@ static const char *T_tulis[2]       = {"Tulis", "Write"};
 static const char *T_terima[2]      = {"Terima", "Receive"};
 static const char *T_kirim[2]       = {"Kirim", "Send"};
 static const char *T_puncak[2]      = {"Puncak", "Peak"};
-static const char *T_aktif[2]       = {"Aktif", "Active"};
 static const char *T_driver[2]      = {"Driver", "Driver"};
 static const char *T_kartu[2]       = {"Kartu", "Card"};
 static const char *T_memori_gpu[2]  = {"Memori", "Memory"};
@@ -151,6 +152,21 @@ static const char *T_catatan[2]     = {"Catatan", "Note"};
 static const char *T_tidak_terbaca[2] = {"tidak terbaca", "not readable"};
 static const char *T_memori_n[2]    = {"Memori", "Memory"};
 static const char *T_cadangan_pct[2] = {"Cadangan %", "Cached %"};
+static const char *T_pemakaian_pct[2] = {"Pemakaian %", "Usage %"};
+static const char *T_akhiri[2]      = {"Akhiri tugas", "End task"};
+static const char *T_tanya_akhiri[2] = {
+    "Akhiri tugas \"%s\" (PID %d)?\n\nProses akan diberi sinyal berhenti "
+    "(SIGTERM) supaya bisa menyimpan pekerjaan lebih dulu.",
+    "End task \"%s\" (PID %d)?\n\nThe process will be asked to stop "
+    "(SIGTERM) so it can save its work first."};
+static const char *T_grup[2] = {
+    "Baris ini gabungan %d proses. Pilih satu proses di dalamnya "
+    "(klik tanda segitiga) lalu tekan Akhiri tugas.",
+    "This row combines %d processes. Open it (click the triangle) and pick one "
+    "process, then press End task."};
+static const char *T_butuh_admin[2] = {
+    "Proses milik sistem atau pengguna lain — dibutuhkan hak administrator.",
+    "The process belongs to the system or another user — administrator rights are needed."};
 
 /* Warna khas Windows 11 untuk tiap jenis halaman Kinerja. */
 #define WARNA_CPU   "#4cc2ff"
@@ -344,6 +360,10 @@ static void pasang_gaya(Tcl_Interp *i)
               WARNA_PANEL, WARNA_REDUP, FONT_KECIL);
     ps_tambah(&p, "ttk::style configure KartuAngka.TLabel -background %s -foreground %s -font %s;",
               WARNA_PANEL, WARNA_TEKS, FONT_ANGKA);
+    /* keterangan kecil di bawah judul: lebih kecil dan lebih redup daripada
+     * judul kartu, supaya hierarkinya jelas dan tidak berdesakan. */
+    ps_tambah(&p, "ttk::style configure Keterangan.TLabel -background %s "
+                  "-foreground #8a8a8a -font {{DejaVu Sans} 8};", WARNA_PANEL);
 
     /* tabel */
     ps_tambah(&p, "ttk::style configure Dark.Treeview -background %s -fieldbackground %s "
@@ -497,6 +517,12 @@ static void bangun(struct pk_ui *ui)
     ps_tambah(&p, "ttk::checkbutton .batang.isi.tumpuk.proses.cari.c -text {%s} -variable ::tampil_sistem "
                   "-command {kabatask_sistem};", T_sistem[n]);
     ps_tambah(&p, "pack .batang.isi.tumpuk.proses.cari.c -side right;");
+    /* Tombol Akhiri tugas: tidak aktif sampai ada baris yang dipilih,
+     * supaya tidak ada risiko salah tekan. */
+    ps_tambah(&p, "ttk::button .batang.isi.tumpuk.proses.cari.akhir -text {%s} "
+                  "-command {kabatask_akhirkan} -state disabled;", T_akhiri[n]);
+    ps_tambah(&p, "pack .batang.isi.tumpuk.proses.cari.akhir -side right -padx {0 12};");
+
 
     /* tabel */
     ps_tambah(&p, "ttk::frame .batang.isi.tumpuk.proses.bingkai -style TFrame;");
@@ -506,6 +532,10 @@ static void bangun(struct pk_ui *ui)
                   "-columns {pid user status cpu mem thread} -show {tree headings} "
                   "-yscrollcommand {.batang.isi.tumpuk.proses.bingkai.sb set} -selectmode browse "
                   "-height 18;");
+    /* dipasang SESUDAH tabelnya ada: bind ke path yang belum ada akan gagal
+     * dengan "bad window path name" dan membatalkan sisa skrip. */
+    ps_tambah(&p, "bind .batang.isi.tumpuk.proses.bingkai.t <<TreeviewSelect>> "
+                  "{kabatask_pilihan};");
     ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t heading #0 -text {%s} -anchor w;", T_kol_nama[n]);
     ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t heading pid -text {};");
     ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t heading user -text {};");
@@ -585,7 +615,7 @@ static void bangun(struct pk_ui *ui)
         ps_tambah(&p, "place .batang.isi.tumpuk.kinerja.badan.kiri.%s.a -x 68 -y 34;",
                   mini[k].nama);
         ps_tambah(&p, "ttk::label .batang.isi.tumpuk.kinerja.badan.kiri.%s.k -text {} "
-                      "-style KartuJudul.TLabel -anchor w;", mini[k].nama);
+                      "-style Keterangan.TLabel -anchor w;", mini[k].nama);
         ps_tambah(&p, "place .batang.isi.tumpuk.kinerja.badan.kiri.%s.k -x 68 -y 56;",
                   mini[k].nama);
         /* Seluruh kartu (frame, kanvas, dan ketiga label) membuka jenisnya
@@ -625,7 +655,7 @@ static void bangun(struct pk_ui *ui)
                   "-style KartuAngka.TLabel -anchor w;");
     ps_tambah(&p, "place .batang.isi.tumpuk.kinerja.badan.kiri.gpu.a -x 18 -y 38;");
     ps_tambah(&p, "ttk::label .batang.isi.tumpuk.kinerja.badan.kiri.gpu.k -text {%s} "
-                  "-style KartuJudul.TLabel -anchor w;", T_tidak_tersedia[n]);
+                  "-style Keterangan.TLabel -anchor w;", T_tidak_tersedia[n]);
     ps_tambah(&p, "place .batang.isi.tumpuk.kinerja.badan.kiri.gpu.k -x 18 -y 60;");
     {
         const char *isi_kartu[] = {"", ".j", ".a", ".k"};
@@ -1089,7 +1119,8 @@ static void gambar_kinerja(struct pk_ui *ui)
               mem_kb / 1048576.0, a->sys.mem_total_kb / 1048576.0);
     ps_tambah(&p, "%s.kiri.disk.k configure -text {%s};", dasar,
               "read+write");
-    ps_tambah(&p, "%s.kiri.net.k configure -text {receive+send};", dasar);
+    ps_tambah(&p, "%s.kiri.net.k configure -text {%s};", dasar,
+              n ? "receive+send" : "terima+kirim");
 
     /* ---------------- panel kanan sesuai jenis ---------------- */
     static const char *nama_jenis[2][5] = {
@@ -1163,10 +1194,38 @@ static void gambar_kinerja(struct pk_ui *ui)
     }
 
     /* ------------- judul + keterangan atas ------------- */
-    char model_aman[160];
-    tk_aman(ui->cpuinfo.model[0] ? ui->cpuinfo.model : "CPU", model_aman,
-            sizeof model_aman);
-    ps_tambah(&p, "%s.kanan.model configure -text {%.80s};", dasar, model_aman);
+    /* Keterangan di kanan atas mengikuti jenis yang sedang dibuka. Dulu selalu
+     * nama CPU, sehingga saat pindah ke Memori/Disk/Jaringan/GPU tulisan itu
+     * ikut terbawa dan terkesan halamannya tidak berganti. */
+    {
+        char ket[200];
+        switch (jenis) {
+        case 0:
+            snprintf(ket, sizeof ket, "%s",
+                     ui->cpuinfo.model[0] ? ui->cpuinfo.model : "CPU");
+            break;
+        case 1:
+            snprintf(ket, sizeof ket, n ? "%.90s · %.1f GB total"
+                                        : "%.90s · %.1f GB total",
+                     n ? "Physical memory" : "Memori fisik",
+                     a->sys.mem_total_kb / 1048576.0);
+            break;
+        case 2:
+            snprintf(ket, sizeof ket, "%s", n ? "Disk (all devices)" : "Disk (semua perangkat)");
+            break;
+        case 3:
+            snprintf(ket, sizeof ket, "%s", n ? "Network adapters" : "Adapter jaringan");
+            break;
+        default:
+            snprintf(ket, sizeof ket, "%.90s",
+                     ui->gpuinfo.ada ? ui->gpuinfo.nama
+                                     : (n ? "not available" : "tidak tersedia"));
+            break;
+        }
+        char ket_aman[260];
+        tk_aman(ket, ket_aman, sizeof ket_aman);
+        ps_tambah(&p, "%s.kanan.model configure -text {%.90s};", dasar, ket_aman);
+    }
 
     /* ------------- delapan baris statistik ------------- */
     const char *dasar_stat = ".batang.isi.tumpuk.kinerja.badan.kanan.stat";
@@ -1246,47 +1305,83 @@ static void gambar_kinerja(struct pk_ui *ui)
                       ? (int)((cadangan_kb / (double)a->sys.mem_total_kb) * 100.0)
                       : 0);
     } else if (jenis == 2 || jenis == 3) {
-        const char *unit = jenis == 2 ? "MB" : "kB";
-        double laju = jenis == 2 ? a->disk_mb_s : a->net_kb_s;
-        ps_tambah(&p, "%s.pemakaian.l configure -text {%s};", dasar_stat,
-                  T_pemakaian[n]);
-        ps_tambah(&p, "%s.kecepatan.l configure -text {%s};", dasar_stat,
-                  jenis == 2 ? T_baca[n] : T_terima[n]);
-        ps_tambah(&p, "%s.proses.l configure -text {%s};", dasar_stat,
-                  jenis == 2 ? T_tulis[n] : T_kirim[n]);
-        ps_tambah(&p, "%s.thread.l configure -text {%s};", dasar_stat, T_aktif[n]);
-        ps_tambah(&p, "%s.inti.l configure -text {%s};", dasar_stat, T_puncak[n]);
-        ps_tambah(&p, "%s.logis.l configure -text {%s};", dasar_stat, T_pakai[n]);
-        ps_tambah(&p, "%s.uptime.l configure -text {%s};", dasar_stat,
-                  T_uptime_lbl[n]);
-        ps_tambah(&p, "%s.cache.l configure -text {%s};", dasar_stat, T_cache_lbl[n]);
+        /* Disk dan Jaringan: Task Manager menampilkan DAFTAR PERANGKAT, bukan
+         * grafik. Dulu di sini digambar grafik berisi nol, sehingga panel
+         * tampak kosong dengan garis di dasar. Sekarang isinya keterangan
+         * perangkat yang benar-benar ada di mesin ini. */
+        ps_tambah(&p, "%s.kanan.kotak.kiri configure -text {%s};", dasar,
+                  jenis == 2 ? (n ? "Disk activity" : "Aktivitas disk")
+                             : (n ? "Throughput" : "Lalu lintas data"));
+        ps_tambah(&p, "%s.kanan.kotak.puncak configure -text {};", dasar);
 
+        snprintf(kanvas, sizeof kanvas, "%s.kanan.kotak.grafik", dasar);
+        kosongkan_kanvas(ui, kanvas);
+        {
+            int lebar, tinggi;
+            ukuran_kanvas(ui, kanvas, &lebar, &tinggi);
+            char teks[600];
+            if (jenis == 2) {
+                snprintf(teks, sizeof teks,
+                         n ? "Active time: —\nDisk throughput (read+write): %.2f MB/s\n"
+                             "Devices: all block devices"
+                             : "Waktu aktif: —\nLalu lintas disk (baca+tulis): %.2f MB/dtk\n"
+                             "Perangkat: seluruh perangkat blok",
+                         a->disk_mb_s);
+            } else {
+                snprintf(teks, sizeof teks,
+                         n ? "Throughput: %.1f kB/s (receive+send)\n"
+                             "Adapter: detected automatically"
+                             : "Lalu lintas: %.1f kB/dtk (terima+kirim)\n"
+                             "Adapter: terdeteksi otomatis",
+                         a->net_kb_s);
+            }
+            char aman[700];
+            tk_aman(teks, aman, sizeof aman);
+            ps_tambah(&p, "catch {%s create text %d %d -text {%s} -fill %s "
+                          "-justify center -font {{DejaVu Sans} 10} -width %d};",
+                      kanvas, lebar / 2, tinggi / 3, aman, WARNA_REDUP,
+                      lebar - 80);
+        }
+
+        const char *lbl[8] = {T_pemakaian[n],
+                              jenis == 2 ? T_baca[n] : T_terima[n],
+                              jenis == 2 ? T_tulis[n] : T_kirim[n],
+                              T_pemakaian_pct[n], T_puncak[n], T_pakai[n],
+                              T_uptime_lbl[n], T_cache_lbl[n]};
+        static const char *urut[8] = {"pemakaian", "kecepatan", "proses", "thread",
+                                      "inti", "logis", "uptime", "cache"};
+        double laju = jenis == 2 ? a->disk_mb_s : a->net_kb_s;
+        const char *unit = jenis == 2 ? "MB" : "kB";
         double puncak = 1.0;
         const double *r = riwayat_jenis(ui, jenis);
         for (int j = 0; j < ui->nriwayat; j++)
             if (r[j] > puncak)
                 puncak = r[j];
-
-        ps_tambah(&p, "%s.pemakaian.v configure -text {%.2f %s/dtk};", dasar_stat,
-                  laju, unit);
-        ps_tambah(&p, "%s.kecepatan.v configure -text {%.2f %s/dtk};", dasar_stat,
-                  laju / 2.0, unit);
-        ps_tambah(&p, "%s.proses.v configure -text {%.2f %s/dtk};", dasar_stat,
-                  laju / 2.0, unit);
-        ps_tambah(&p, "%s.thread.v configure -text {%d%%};", dasar_stat,
-                  puncak > 0.0 ? (int)(laju / puncak * 100.0) : 0);
-        ps_tambah(&p, "%s.inti.v configure -text {%.2f %s/dtk};", dasar_stat,
-                  puncak > 1.0 ? puncak : 0.0, unit);
-        ps_tambah(&p, "%s.logis.v configure -text {%s};", dasar_stat,
-                  n ? "built-in" : "bawaan");
+        if (puncak < 1.0)
+            puncak = 0.0;               /* belum ada lalu lintas: jangan mengarang */
+        char nilai[8][80];
+        snprintf(nilai[0], sizeof nilai[0], "%.2f %s/dtk", laju, unit);
+        snprintf(nilai[1], sizeof nilai[1], "%.2f %s/dtk", laju / 2.0, unit);
+        snprintf(nilai[2], sizeof nilai[2], "%.2f %s/dtk", laju / 2.0, unit);
+        snprintf(nilai[3], sizeof nilai[3], "%d%%",
+                 puncak > 0.0 && laju > 0.0 ? (int)(laju / puncak * 100.0) : 0);
+        snprintf(nilai[4], sizeof nilai[4], "%.2f %s/dtk", puncak, unit);
+        snprintf(nilai[5], sizeof nilai[5], "%s",
+                 jenis == 2 ? (n ? "built-in" : "bawaan")
+                            : (n ? "auto" : "otomatis"));
         {
             double naik = pk_uptime_sec();
             int jam = (int)(naik / 3600), menit = (int)((naik - jam * 3600) / 60);
-            ps_tambah(&p, "%s.uptime.v configure -text {%d:%02d:%02d};", dasar_stat,
-                      jam, menit, (int)naik % 60);
+            snprintf(nilai[6], sizeof nilai[6], "%d:%02d:%02d", jam, menit,
+                     (int)naik % 60);
         }
-        ps_tambah(&p, "%s.cache.v configure -text {%s};", dasar_stat,
-                  n ? "disk buffer" : "penyangga disk");
+        snprintf(nilai[7], sizeof nilai[7], "%s",
+                 jenis == 2 ? (n ? "disk buffer" : "penyangga disk")
+                            : (n ? "socket buffer" : "penyangga soket"));
+        for (int k = 0; k < 8; k++) {
+            ps_tambah(&p, "%s.%s.l configure -text {%s};", dasar_stat, urut[k], lbl[k]);
+            ps_tambah(&p, "%s.%s.v configure -text {%s};", dasar_stat, urut[k], nilai[k]);
+        }
     } else {
         /* ---------------- GPU ----------------
          * Panel kanan hanya menampilkan data yang benar-benar terbaca dari
@@ -1295,13 +1390,6 @@ static void gambar_kinerja(struct pk_ui *ui)
          * GPU menampilkan grafik yang bukan miliknya). */
         struct pk_gpuinfo *g = &ui->gpuinfo;
 
-        if (!g->ada)
-            ps_tambah(&p, "%s.kanan.model configure -text {%s};", dasar,
-                      T_tidak_tersedia[n]);
-        else
-            ps_tambah(&p, "%s.kanan.model configure -text {%.70s};", dasar,
-                      g->nama);
-
         ps_tambah(&p, "%s.kanan.kotak.kiri configure -text {%s};", dasar,
                   g->pemakaian_pct >= 0 ? T_persen[n] : T_tidak_terbaca[n]);
         ps_tambah(&p, "%s.kanan.kotak.puncak configure -text {%s};", dasar,
@@ -1309,15 +1397,43 @@ static void gambar_kinerja(struct pk_ui *ui)
 
         snprintf(kanvas, sizeof kanvas, "%s.kanan.kotak.grafik", dasar);
         kosongkan_kanvas(ui, kanvas);
-        if (!g->ada) {
+        if (!g->ada || g->pemakaian_pct < 0) {
+            /* Kartu tidak ada, atau ada tetapi driver tidak membuka angka
+             * pemakaiannya. Yang ditulis hanya KETERANGAN, tanpa grafik palsu. */
             int lebar, tinggi;
             ukuran_kanvas(ui, kanvas, &lebar, &tinggi);
-            char aman[400];
-            tk_aman(T_pesan_gpu[n], aman, sizeof aman);
+            char sumber[300];
+            if (g->ada) {
+                snprintf(sumber, sizeof sumber, "%s", g->catatan[0] ? g->catatan
+                                                                   : T_tidak_terbaca[n]);
+            } else {
+                snprintf(sumber, sizeof sumber, "%s", T_pesan_gpu[n]);
+            }
+            /* rincian yang berhasil dibaca tetap ditampilkan supaya tidak kosong */
+            char rincian[400];
+            size_t pos_r = 0;
+            pos_r += (size_t)snprintf(rincian + pos_r, sizeof rincian - pos_r,
+                                      n ? "Driver: %s   ·   Card: %s"
+                                        : "Driver: %s   ·   Kartu: %s",
+                                      g->driver[0] ? g->driver : "-",
+                                      g->ada ? g->vendor : "-");
+            if (g->suhu_c >= 0)
+                pos_r += (size_t)snprintf(rincian + pos_r, sizeof rincian - pos_r,
+                                          n ? "   ·   Temp: %d °C" : "   ·   Suhu: %d °C",
+                                          g->suhu_c);
+            if (g->kini_mhz > 0)
+                pos_r += (size_t)snprintf(rincian + pos_r, sizeof rincian - pos_r,
+                                          n ? "   ·   %d/%d MHz" : "   ·   %d/%d MHz",
+                                          g->kini_mhz, g->maks_mhz > 0 ? g->maks_mhz
+                                                                       : g->kini_mhz);
+            char aman[900];
+            char gabung[800];
+            snprintf(gabung, sizeof gabung, "%s\n\n%s", sumber, rincian);
+            tk_aman(gabung, aman, sizeof aman);
             ps_tambah(&p, "catch {%s create text %d %d -text {%s} -fill %s "
                           "-justify center -font {{DejaVu Sans} 10} -width %d};",
                       kanvas, lebar / 2, tinggi / 2, aman, WARNA_REDUP,
-                      lebar - 60);
+                      lebar - 80);
             ui->peringatan_gpu = 1;
         } else if (g->pemakaian_pct >= 0) {
             double nilai_grafik[60];
@@ -1339,9 +1455,11 @@ static void gambar_kinerja(struct pk_ui *ui)
         }
 
         /* delapan baris statistik GPU */
+        /* Label ke-4 dulu ikut "Kartu" sehingga muncul "Kartu" dua kali;
+         * sekarang jelas: Pemakaian. */
         const char *lbl[8] = {T_driver[n], T_kartu[n], T_memori_gpu[n],
-                              T_kartu[n], T_suhu[n], T_kipas[n], T_frekuensi[n],
-                              T_catatan[n]};
+                              T_pemakaian[n], T_suhu[n], T_kipas[n],
+                              T_frekuensi[n], T_catatan[n]};
         static const char *urut[8] = {"pemakaian", "kecepatan", "proses", "thread",
                                       "inti", "logis", "uptime", "cache"};
         char nilai[8][80];
@@ -1556,6 +1674,138 @@ static int cmd_buka(ClientData cd, Tcl_Interp *i, int argc, const char *argv[])
     return TCL_OK;
 }
 
+/* PID proses pertama pada grup, atau -1 kalau grup berisi lebih dari satu. */
+static int pid_grup(struct pk_ui *ui, int indeks)
+{
+    struct pk_app *a = &ui->app;
+    if (indeks < 0 || indeks >= a->ngrup)
+        return -1;
+    if (a->grup[indeks].jumlah > 1)
+        return -1;
+    int i = a->grup[indeks].pertama;
+    if (i < 0 || i >= a->nprocs)
+        return -1;
+    return (int)a->procs[i].pid;
+}
+
+/* kabatask_pilihan — dipanggil saat pilihan tabel berubah: tombol Akhiri tugas
+ * hanya aktif kalau barisnya mewakili tepat satu proses. */
+static int cmd_pilihan(ClientData cd, Tcl_Interp *i, int argc, const char *argv[])
+{
+    struct pk_ui *ui = cd;
+    (void)i;
+    (void)argc;
+    (void)argv;
+    char hasil[64] = "";
+    if (tk_jalan(ui->interp,
+                 "set ::pilih [.batang.isi.tumpuk.proses.bingkai.t selection];"
+                 "if {$::pilih ne {}} {lindex $::pilih 0}",
+                 hasil, sizeof hasil) != 0)
+        return TCL_OK;
+
+    int bisa = 0;
+    if (strncmp(hasil, "g", 1) == 0) {
+        int indeks = atoi(hasil + 1);
+        bisa = pid_grup(ui, indeks) > 1;
+    }
+    tk_jalan(ui->interp,
+             bisa ? ".batang.isi.tumpuk.proses.cari.akhir configure -state normal"
+                  : ".batang.isi.tumpuk.proses.cari.akhir configure -state disabled",
+             NULL, 0);
+    return TCL_OK;
+}
+
+/* kabatask_akhirkan — minta konfirmasi lalu kirim SIGTERM (bukan SIGKILL),
+ * supaya proses sempat menyimpan pekerjaan dan menutup berkas. */
+static int cmd_akhirkan(ClientData cd, Tcl_Interp *i, int argc, const char *argv[])
+{
+    struct pk_ui *ui = cd;
+    (void)i;
+    (void)argc;
+    (void)argv;
+    struct pk_app *a = &ui->app;
+    int n = a->bahasa;
+
+    /* baris yang dipilih: "g<indeks>" */
+    char pilihan[64] = "";
+    tk_jalan(ui->interp,
+             "set ::pilih [.batang.isi.tumpuk.proses.bingkai.t selection];"
+             "if {$::pilih ne {}} {lindex $::pilih 0}", pilihan, sizeof pilihan);
+    if (strncmp(pilihan, "g", 1) != 0)
+        return TCL_OK;
+    int indeks = atoi(pilihan + 1);
+    if (indeks < 0 || indeks >= a->ngrup)
+        return TCL_OK;
+
+    struct pk_grup *gr = &a->grup[indeks];
+
+    if (gr->jumlah > 1) {
+        /* baris gabungan: jangan menebak proses mana yang dimaksud */
+        char pesan[300], aman[400];
+        snprintf(pesan, sizeof pesan, T_grup[n], gr->jumlah);
+        tk_aman(pesan, aman, sizeof aman);
+        char perintah_grup[600];
+        snprintf(perintah_grup, sizeof perintah_grup,
+                 "catch {.status.kanan configure -text {%s}}", aman);
+        tk_jalan(ui->interp, perintah_grup, NULL, 0);
+        return TCL_OK;
+    }
+
+    int pid = pid_grup(ui, indeks);
+    if (pid <= 1)
+        return TCL_OK;
+
+    char nama_aman[PK_NAME_MAX * 2];
+    tk_aman(gr->nama, nama_aman, sizeof nama_aman);
+
+    /* Konfirmasi. tk_messageBox di sini pantas: tindakannya merusak dan
+     * pengguna harus memutuskan. Hasilnya dibaca dari variabel ::jawab. */
+    char pesan[400], pesan_aman[600], perintah[900];
+    snprintf(pesan, sizeof pesan, T_tanya_akhiri[n], gr->nama, pid);
+    tk_aman(pesan, pesan_aman, sizeof pesan_aman);
+    snprintf(perintah, sizeof perintah,
+             "set ::jawab 0; "
+             "if {[catch {tk_messageBox -icon question -type yesno -parent . "
+             "-title {Akhiri tugas} -message {%s}} ::hasil] == 0 "
+             "&& $::hasil eq {yes}} {set ::jawab 1}",
+             pesan_aman);
+    tk_jalan(ui->interp, perintah, NULL, 0);
+    const char *jawab = Tcl_GetVar(ui->interp, "::jawab", TCL_GLOBAL_ONLY);
+    if (!jawab || atoi(jawab) != 1)
+        return TCL_OK;
+
+    int hasil = pk_akhiri_proses(pid, 0);
+    if (hasil != 0) {
+        const char *sebab = T_butuh_admin[n];
+        if (hasil == -2)
+            sebab = n ? "The process has already ended." : "Prosesnya sudah berakhir.";
+        else if (hasil == -3)
+            sebab = n ? "This is a system process." : "Ini proses sistem.";
+        char sebab_aman[300], perintah_sebab[500];
+        tk_aman(sebab, sebab_aman, sizeof sebab_aman);
+        snprintf(perintah_sebab, sizeof perintah_sebab,
+                 "catch {.status.kanan configure -text {%s}}", sebab_aman);
+        tk_jalan(ui->interp, perintah_sebab, NULL, 0);
+        return TCL_OK;
+    }
+
+    /* beri jeda singkat supaya proses sempat berhenti, lalu segarkan tabel */
+    {
+        /* jeda 250 ms: cukup bagi kernel untuk membuang proses dari /proc */
+        struct timeval jeda_tv = {0, 250000};
+        select(0, NULL, NULL, NULL, &jeda_tv);
+    }
+    if (!ui->jeda) {
+        pk_detak(&ui->app);
+        gambar(ui);
+    }
+    tk_jalan(ui->interp,
+             n ? "catch {.status.kanan configure -text {Task ended}}"
+               : "catch {.status.kanan configure -text {Tugas diakhiri}}",
+             NULL, 0);
+    return TCL_OK;
+}
+
 /* kabatask_sorot <0..4> <0|1> — nyalakan/matikan latar kartu saat kursor
  * berada di atasnya. Kartu yang sedang dipilih tetap memakai gaya "pilih". */
 static int cmd_sorot(ClientData cd, Tcl_Interp *i, int argc, const char *argv[])
@@ -1703,6 +1953,8 @@ void pk_ui_init(struct pk_ui **keluar, Tcl_Interp *interp)
     Tcl_CreateCommand(interp, "kabatask_setbhs", cmd_bahasa, ui, NULL);
     Tcl_CreateCommand(interp, "kabatask_kinerja", cmd_kinerja, ui, NULL);
     Tcl_CreateCommand(interp, "kabatask_sorot", cmd_sorot, ui, NULL);
+    Tcl_CreateCommand(interp, "kabatask_pilihan", cmd_pilihan, ui, NULL);
+    Tcl_CreateCommand(interp, "kabatask_akhirkan", cmd_akhirkan, ui, NULL);
     Tcl_CreateCommand(interp, "kabatask_saring", cmd_saring, ui, NULL);
     Tcl_CreateCommand(interp, "kabatask_halaman", cmd_halaman, ui, NULL);
     Tcl_CreateCommand(interp, "kabatask_buka", cmd_buka, ui, NULL);

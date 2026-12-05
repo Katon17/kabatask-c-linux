@@ -46,7 +46,15 @@ const char *tk_aman(const char *teks, char *buf, int len)
     int j = 0;
     for (int i = 0; teks && teks[i] && j < len - 1; i++) {
         char c = teks[i];
-        /* buang karakter kendali & kurung kurawal yang mengganggu Tcl */
+        /* Baris baru DIPERTAHANKAN: di dalam kurung kurawal Tcl, "\n" sah dan
+         * dibutuhkan (mis. keterangan berbaris dan isi kotak pesan). Dulu semua
+         * karakter kendali diganti "_" sehingga teks berbaris menjadi satu baris
+         * dengan garis bawah — itulah tulisan aneh di halaman GPU. */
+        if (c == '\n') {
+            buf[j++] = c;
+            continue;
+        }
+        /* buang karakter kendali lain & kurung kurawal yang mengganggu Tcl */
         if ((unsigned char)c < 0x20 || c == '{' || c == '}' || c == '\\')
             c = '_';
         buf[j++] = c;

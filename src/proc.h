@@ -109,6 +109,12 @@ int pk_read_system(struct pk_system *out);
  * tidak bisa dibuka. Hasil diurutkan menurun berdasarkan CPU. */
 int pk_scan(struct pk_proc *arr, int max, struct pk_system *sys);
 
+/* Akhiri proses: SIGTERM (selalu), SIGKILL hanya kalau paksa=1.
+ * Kembalian: 0 berhasil, -1 pid terlarang, -2 sudah tidak ada,
+ * -3 proses sistem, -4 butuh hak administrator, -5 gagal lain. */
+int pk_akhiri_proses(int pid, int paksa);
+int pk_masih_hidup(int pid);
+
 /* --- rumus --- */
 
 /* Frekuensi clock kernel (biasanya 100). */

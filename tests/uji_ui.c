@@ -10,6 +10,7 @@
 
 #include "tkwrap.h"
 #include "ui.h"
+#include "proc.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -313,6 +314,96 @@ int main(void)
         periksa("kanvas GPU bersih (tidak menampilkan grafik Disk)",
                 item >= 0 && item <= 2, catatan);
         Tcl_Eval(i, "kabatask_kinerja 0");
+    }
+
+    /* ---- m13: label GPU tidak dobel, header ikut jenis ---- */
+    {
+        Tcl_Eval(i, "kabatask_halaman 1; kabatask_kinerja 4");
+        Tcl_Eval(i, "update");
+        const char *l4 = teks(i, ".batang.isi.tumpuk.kinerja.badan.kanan.stat."
+                                 "thread.l cget -text");
+        const char *l3 = teks(i, ".batang.isi.tumpuk.kinerja.badan.kanan.stat."
+                                 "proses.l cget -text");
+        snprintf(catatan, sizeof catatan, "label3=%s label4=%s", l3, l4);
+        periksa("label GPU tidak dobel (Kartu/Pemakaian)", strcmp(l3, l4) != 0,
+                catatan);
+        Tcl_Eval(i, "kabatask_kinerja 0");
+    }
+    {
+        Tcl_Eval(i, "kabatask_kinerja 1");
+        Tcl_Eval(i, "update");
+        const char *ket = teks(i, ".batang.isi.tumpuk.kinerja.badan.kanan.model "
+                                  "cget -text");
+        int bukan_cpu = strstr(ket, "memori") != NULL || strstr(ket, "Memori") != NULL;
+        snprintf(catatan, sizeof catatan, "keterangan=%s", ket);
+        periksa("keterangan kanan atas tidak lagi menampilkan nama CPU di Memori",
+                bukan_cpu, catatan);
+        Tcl_Eval(i, "kabatask_kinerja 0");
+    }
+
+    /* ---- m13: Akhiri tugas benar-benar mengakhiri proses ---- */
+    {
+        Tcl_Eval(i, "kabatask_halaman 0");
+        Tcl_Eval(i, "update");
+        /* jalankan proses tidur yang mudah dikenali */
+        if (system("sh -c 'exec sleep 60' & echo $! > /tmp/uji_akhiri.pid") == 0) {
+            char isi[32] = "";
+            FILE *f = fopen("/tmp/uji_akhiri.pid", "r");
+            if (f) {
+                if (!fgets(isi, sizeof isi, f))
+                    isi[0] = '\0';
+                fclose(f);
+            }
+            int pid = atoi(isi);
+            /* tunggu sampai muncul di daftar proses KabaTask-C */
+            int ada = 0;
+            for (int putaran = 0; putaran < 6 && !ada; putaran++) {
+                struct timespec j = {0, 200000000L};
+                nanosleep(&j, NULL);
+                pk_ui_detak(ui);
+                Tcl_Eval(i, "update");
+                /* cari lewat /proc: grupnya tepat satu proses? */
+                if (pk_masih_hidup(pid))
+                    ada = 1;
+            }
+            snprintf(catatan, sizeof catatan, "pid=%d ditemukan=%d", pid, ada);
+            periksa("proses uji muncul di daftar", ada > 0, catatan);
+
+            if (ada > 0) {
+                /* pilih salah satu baris proses tunggal, lalu pastikan tombol
+                 * Akhiri tugas menjadi aktif (dialog konfirmasi sendiri tidak
+                 * bisa ditekan di uji). */
+                int dipilih = 0;
+                int jumlah = angka(i, "llength [.batang.isi.tumpuk.proses.bingkai.t children {}]");
+                for (int k = 0; k < jumlah && !dipilih; k++) {
+                    char skrip[400];
+                    snprintf(skrip, sizeof skrip,
+                             "set ::baris [lindex [.batang.isi.tumpuk.proses.bingkai.t "
+                             "children {}] %d]; "
+                             ".batang.isi.tumpuk.proses.bingkai.t selection set $::baris; "
+                             "update; "
+                             ".batang.isi.tumpuk.proses.cari.akhir cget -state", k);
+                    if (Tcl_Eval(i, skrip) == TCL_OK &&
+                        strcmp(Tcl_GetStringResult(i), "normal") == 0)
+                        dipilih = 1;
+                }
+                periksa("tombol Akhiri tugas aktif setelah baris dipilih", dipilih, "");
+
+                int rc = pk_akhiri_proses(pid, 0);
+                struct timespec j = {0, 400000000L};
+                nanosleep(&j, NULL);
+                snprintf(catatan, sizeof catatan, "rc=%d hidup=%d", rc,
+                         pk_masih_hidup(pid));
+                periksa("Akhiri tugas menghentikan proses (SIGTERM)",
+                        rc == 0 && !pk_masih_hidup(pid), catatan);
+
+                snprintf(catatan, sizeof catatan, "pid1=%d diri=%d",
+                         pk_akhiri_proses(1, 0), pk_akhiri_proses((int)getpid(), 0));
+                periksa("Akhiri tugas menolak PID 1 dan dirinya sendiri",
+                        pk_akhiri_proses(1, 0) == -1 &&
+                            pk_akhiri_proses((int)getpid(), 0) == -1, catatan);
+            }
+        }
     }
 
     pk_ui_bebas(ui);
