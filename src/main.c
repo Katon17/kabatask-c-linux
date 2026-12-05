@@ -1,0 +1,138 @@
+/* main.c — titik masuk KabaTask-C.
+ *
+ *   kabatask-c              buka jendela
+ *   kabatask-c --ukur       cetak statistik lalu buka jendela
+ *   kabatask-c --ukur-saja  cetak statistik lalu keluar (untuk CI)
+ */
+#define _POSIX_C_SOURCE 200809L
+#include "proc.h"
+#include <tk.h>
+#include "tkwrap.h"
+#include "ui.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#if defined(KABATASK_VERSI)
+#define PK_VERSI KABATASK_VERSI
+#elif defined(VERSION_PAKET)
+#define PK_VERSI VERSION_PAKET
+#else
+#define PK_VERSI "0.0.0"
+#endif
+
+static long rss_kb(void)
+{
+    FILE *f = fopen("/proc/self/status", "r");
+    char line[256];
+    long kb = 0;
+    if (!f)
+        return 0;
+    while (fgets(line, sizeof line, f))
+        if (sscanf(line, "VmRSS: %ld kB", &kb) == 1)
+            break;
+    fclose(f);
+    return kb;
+}
+
+static double kini_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
+}
+
+/* Detak berkala: dipanggil Tk lewat after. */
+static int detak(ClientData cd, Tcl_Interp *interp, int argc, const char *argv[])
+{
+    (void)interp; (void)argc; (void)argv;
+    struct pk_ui **ui = cd;
+    pk_ui_detak(*ui);
+    Tcl_Eval(interp, "after 1000 kabatask_detak");
+    return TCL_OK;
+}
+
+int main(int argc, char **argv)
+{
+    int ukur = 0, keluar_segera = 0;
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--versi") == 0 || strcmp(argv[i], "-v") == 0) {
+            printf("KabaTask-C %s\n", PK_VERSI);
+            return 0;
+        }
+        if (strcmp(argv[i], "--ukur") == 0)
+            ukur = 1;
+        else if (strcmp(argv[i], "--ukur-saja") == 0) {
+            ukur = 1;
+            keluar_segera = 1;
+        }
+    }
+
+    double t0 = kini_ms();
+
+    /* --- Tcl dengan pustaka skrip yang cocok --- */
+    const char *tcl_lib = getenv("KABATASK_TCL_LIB");
+    if (!tcl_lib && access("/usr/lib/kabatask-c/tcl8.6/init.tcl", R_OK) == 0)
+        tcl_lib = "/usr/lib/kabatask-c/tcl8.6";
+    if (!tcl_lib && access("/usr/share/tcltk/tcl8.6/init.tcl", R_OK) == 0)
+        tcl_lib = "/usr/share/tcltk/tcl8.6";
+
+    Tcl_Interp *interp = Tcl_CreateInterp();
+    if (tcl_lib)
+        Tcl_SetVar(interp, "tcl_library", tcl_lib, TCL_GLOBAL_ONLY);
+
+    const char *tk_lib = getenv("KABATASK_TK_LIB");
+    if (!tk_lib && access("/usr/lib/kabatask-c/tk8.6/tk.tcl", R_OK) == 0)
+        tk_lib = "/usr/lib/kabatask-c/tk8.6";
+    if (!tk_lib && access("/usr/share/tcltk/tk8.6/tk.tcl", R_OK) == 0)
+        tk_lib = "/usr/share/tcltk/tk8.6";
+    if (tk_lib)
+        Tcl_SetVar(interp, "tk_library", tk_lib, TCL_GLOBAL_ONLY);
+
+    if (Tcl_Init(interp) != TCL_OK) {
+        fprintf(stderr, "Tcl_Init gagal: %s\n", Tcl_GetStringResult(interp));
+        return 1;
+    }
+    if (Tk_Init(interp) != TCL_OK) {
+        fprintf(stderr, "Tk_Init gagal: %s\n", Tcl_GetStringResult(interp));
+        return 1;
+    }
+
+    /* --- UI --- */
+    struct pk_ui *ui = NULL;
+    pk_ui_init(&ui, interp);
+    pk_ui_detak(ui);                    /* sampel pertama, supaya ada isi */
+    double t_ui = kini_ms();
+
+    if (ukur) {
+        long kb = rss_kb();
+        struct pk_system sys;
+        pk_read_system(&sys);
+        printf("KabaTask-C versi        : %s\n", PK_VERSI);
+        printf("waktu start Tcl+Tk      : %6.1f ms\n", t_ui - t0);
+        printf("bangun UI + sampel awal : %6.1f ms\n", t_ui - t0);
+        printf("RSS                     : %6ld KiB (%.1f MiB)\n", kb, kb / 1024.0);
+        printf("ncpu                    : %d\n", sys.ncpu);
+        printf("memori total            : %.0f MiB\n", sys.mem_total_kb / 1024.0);
+        fflush(stdout);
+    }
+
+    if (keluar_segera) {
+        pk_ui_bebas(ui);
+        Tcl_DeleteInterp(interp);
+        return 0;
+    }
+
+    /* --- detak + mainloop --- */
+    Tcl_CreateCommand(interp, "kabatask_detak", detak, &ui, NULL);
+    tk_wajib(interp, "after 1000 kabatask_detak;"
+                     "wm protocol . WM_DELETE_WINDOW {set ::selesai 1}");
+    tk_wajib(interp, "vwait ::selesai");
+
+    pk_ui_bebas(ui);
+    Tcl_DeleteInterp(interp);
+    return 0;
+}

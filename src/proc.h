@@ -17,6 +17,7 @@ struct pk_proc {
     pid_t pid;
     pid_t ppid;
     char name[PK_NAME_MAX];       /* nama dari /proc/<pid>/stat (comm) */
+    char user[32];                /* nama pengguna pemilik proses */
     char state;                   /* R, S, D, Z, T, ... */
     int nice;
     int threads;

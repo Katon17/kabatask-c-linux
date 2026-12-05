@@ -6,8 +6,10 @@ ringan untuk laptop tua, **tanpa Python**.
 Dibangun dengan **C11 + Tk (dilink statis)**. Tidak perlu `python3`, tidak perlu
 `python3-tk`, tidak perlu GTK. Satu berkas biner, langsung jalan.
 
-> **Status: M1 selesai** — sampler `/proc` (CPU, memori, PSS) sudah lengkap dan
-> teruji. GUI masih prototipe. Versi Python tetap menjadi versi stabil.
+> **Status: M2 selesai** — tabel proses kini menampilkan **proses sungguhan**
+> dari `/proc` (bukan data tiruan), dikelompokkan per aplikasi, dengan kotak
+> cari, tombol jeda, dan pergantian bahasa ID/EN tanpa restart. Versi Python
+> tetap menjadi versi stabil sampai M3 (halaman performa) selesai.
 
 ---
 
@@ -23,7 +25,7 @@ Banyak pengguna Linux menghindari aplikasi Python karena harus memasang
 | RSS saat UI tampil | 20,9 MiB | **11,1 MiB** |
 | Waktu sampai UI tampil | 70,9 ms | **34,6 ms** |
 | Baca `/proc` per proses | 0,012 ms | **0,004 ms** |
-| Ukuran `.deb` | 100 KB | 1,28 MB |
+| Ukuran `.deb` | 100 KB | 1,73 MB |
 
 Angka di atas hasil ukur nyata pada satu mesin yang sama dengan UI identik
 (`ttk::treeview`, 200 baris). Rinciannya ada di [HASIL-UKUR.md](HASIL-UKUR.md).
@@ -62,13 +64,28 @@ ldd bin/kabatask-c | grep -E 'libtk|libtcl'   # harus kosong
 ## Isi repo
 
 ```
-src/proc.c        pembaca /proc: stat, statm, meminfo, smaps_rollup
+src/proc.c        pembaca /proc: stat, statm, meminfo, smaps_rollup, pemilik proses
 src/proc.h        API + rumus cpu_pct (sama persis dengan versi Python)
+src/model.c       satu detak: baca sistem + proses, hitung CPU %, kelompokkan
+src/model.h       struktur pk_app / pk_grup, kategori sndiri/aplikasi/latar/sistem
+src/ui.c          antarmuka Tk: tema gelap, tabel, cari, jeda, ID/EN, bilah status
+src/ui.h          pk_ui_init / pk_ui_detak / pk_ui_jeda / pk_ui_bebas
+src/tkwrap.c      pembungkus Tcl_Eval supaya galat Tcl tidak mematikan program
+src/main.c        titik masuk: --versi, --ukur, --ukur-saja, detak 1000 ms
+src/shim.c        fmod sendiri → glibc minimum 2.35
 tests/test_proc.c 32 asersi: rumus CPU, parsing nama, PSS <= RSS, scan
 tests/banding.c   pembanding keluaran dengan versi Python
 paket/deb.sh      pembungkus .deb dengan dependensi minimal
-prototipe.c       prototipe GUI Tk (200 baris treeview) + pengukur RSS
 HASIL-UKUR.md     semua angka perbandingan Python vs C
+```
+
+### Mode
+
+```bash
+kabatask-c              # buka jendela
+kabatask-c --ukur       # cetak statistik lalu buka jendela
+kabatask-c --ukur-saja  # cetak statistik lalu keluar (untuk CI)
+kabatask-c --versi      # cetak versi
 ```
 
 ---
@@ -88,6 +105,22 @@ double pk_cpu_pct(unsigned long long ticks_delta, double dt_sec, int ncpu)
 Skala: **100 % = seluruh mesin** (seperti `top` dan Manager Tugas XFCE).
 Proses yang memakai satu core penuh pada mesin 4 thread tampil **25 %**.
 
+
+---
+
+## Catatan teknis M2
+
+**Satu `Tcl_Eval` untuk semua baris.** Mengisi tabel baris demi baris dengan
+`Tcl_Eval` terpisah membuat isi tabel hilang di antara pemanggilan: setiap
+`Tcl_Eval` yang selesai mengembalikan interp ke keadaan "tidak ada perintah
+berjalan", dan Tk membuang hasil sisipan sebelumnya. Karena itu `gambar()`
+menyusun seluruh perintah dalam satu buffer, lalu menjalankannya sekali.
+
+**Detak 1000 ms.** Sesuai keputusan sebelumnya: tidak ada alasan mempercepat
+detak. Satu detak = satu pembacaan `/proc` (± 0,4 ms untuk 90 proses).
+
+**Angka CPU** memakai skala **100 % = seluruh mesin**, sama dengan versi Python
+dan Manager Tugas XFCE.
 
 ---
 
@@ -134,7 +167,7 @@ objdump -T /usr/bin/kabatask-c | grep -oP 'GLIBC_[0-9.]+' | sort -uV | tail -1
 ## Peta jalan
 
 - [x] **M1** — kerangka + sampler `/proc` (CPU %, memori, PSS), 32 asersi
-- [ ] **M2** — tabel proses + sidebar + i18n id/en
+- [x] **M2** — tabel proses dari `/proc` + kotak cari + jeda + i18n id/en
 - [ ] **M3** — halaman performa + grafik
 - [ ] **M4** — About, ikon, `.deb`, rilis otomatis
 

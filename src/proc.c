@@ -15,9 +15,39 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <sys/stat.h>
 #include <unistd.h>
+#include <pwd.h>
 
 #define BUF 1024
+
+/* Terjemahkan uid ke nama pengguna, dengan cache sederhana supaya tidak
+ * memanggil getpwuid ribuan kali per tick. */
+static const char *nama_pengguna(uid_t uid)
+{
+    static struct { uid_t uid; char nama[32]; } cache[16];
+    static int n = 0;
+
+    for (int i = 0; i < n; i++)
+        if (cache[i].uid == uid)
+            return cache[i].nama;
+
+    char buf[32];
+    struct passwd pw, *hasil = NULL;
+    char cadangan[1024];
+    if (getpwuid_r(uid, &pw, cadangan, sizeof cadangan, &hasil) == 0 && hasil)
+        snprintf(buf, sizeof buf, "%s", hasil->pw_name);
+    else
+        snprintf(buf, sizeof buf, "%u", (unsigned)uid);
+
+    if (n < (int)(sizeof cache / sizeof cache[0])) {
+        cache[n].uid = uid;
+        snprintf(cache[n].nama, sizeof cache[n].nama, "%s", buf);
+        return cache[n++].nama;
+    }
+    /* cache penuh: pakai catatan terakhir, cukup untuk tampilan */
+    return cache[n > 0 ? n - 1 : 0].nama;
+}
 
 long pk_hz(void)
 {
@@ -124,6 +154,13 @@ int pk_read_proc(pid_t pid, struct pk_proc *out)
     }
 
     out->pid = pid;
+    {
+        struct stat st;
+        if (stat(path, &st) == 0)
+            snprintf(out->user, sizeof out->user, "%s", nama_pengguna(st.st_uid));
+        else
+            out->user[0] = '\0';
+    }
     out->pss = 0;
     out->cpu = 0.0;
     out->mem_pct = 0.0;
