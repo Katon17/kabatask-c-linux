@@ -16,9 +16,15 @@ jobs:
       - name: Pasang perkakas
         run: |
           sudo apt-get update -qq
+          # PENTING: yang dibutuhkan compiler adalah paket -dev (-dev = header).
+          # Versi pertama workflow ini hanya memasang libtk8.6/libcl8.6 (runtime),
+          # akibatnya build gagal: "fatal error: tk.h: No such file or directory".
           sudo apt-get install -y --no-install-recommends \
-            build-essential libtcl8.6 libtk8.6 libx11-dev \
-            libxft-dev libfontconfig1-dev xvfb desktop-file-utils
+            build-essential \
+            tcl8.6-dev tk8.6-dev \
+            libx11-dev libxext-dev libxss-dev libxft-dev libfontconfig1-dev \
+            zlib1g-dev \
+            xvfb x11-utils desktop-file-utils
 
       - name: Build biner (peringatan dianggap galat)
         run: make CFLAGS="-O2 -std=c11 -Wall -Wextra -Werror -Isrc"
@@ -72,12 +78,8 @@ jobs:
 
       - name: WM_CLASS tidak boleh "tk" (panel XFCE perlu nama aplikasi)
         run: |
-          sudo apt-get install -y --no-install-recommends x11-utils
           DISPLAY=:99 ./bin/kabatask-c >/dev/null 2>&1 &
-          tidur=0
-          until xdotool search --name KabaTask-C >/dev/null 2>&1 || [ $tidur -gt 5 ]; do
-            sleep 1; tidur=$((tidur+1))
-          done
+          sleep 3
           kelas=$(DISPLAY=:99 xprop -name "KabaTask-C" WM_CLASS 2>/dev/null || true)
           echo "$kelas"
           case "$kelas" in

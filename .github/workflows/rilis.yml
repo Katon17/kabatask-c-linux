@@ -17,12 +17,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Tentukan tag dari VERSION
+        run: |
+          echo "TAG=v$(cat VERSION)" >> "$GITHUB_ENV"
+          echo "tag = v$(cat VERSION)"
+
       - name: Pasang perkakas
         run: |
           sudo apt-get update -qq
+          # Harus paket -dev: tanpa tk8.6-dev, build gagal "tk.h: No such file".
           sudo apt-get install -y --no-install-recommends \
-            build-essential libtcl8.6 libtk8.6 libx11-dev \
-            libxft-dev libfontconfig1-dev xvfb desktop-file-utils
+            build-essential \
+            tcl8.6-dev tk8.6-dev \
+            libx11-dev libxext-dev libxss-dev libxft-dev libfontconfig1-dev \
+            zlib1g-dev \
+            xvfb x11-utils desktop-file-utils
 
       - name: Uji dulu (jangan merilis yang belum lolos)
         run: |
@@ -48,7 +57,8 @@ jobs:
       - name: Buat Release
         uses: softprops/action-gh-release@v2
         with:
-          name: "KabaTask-C ${{ github.ref_name }}"
+          tag_name: ${{ env.TAG }}
+          name: "KabaTask-C ${{ env.TAG }}"
           body: |
             Lihat [CHANGELOG.md](CHANGELOG.md) untuk rincian perubahan.
 

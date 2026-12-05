@@ -39,6 +39,15 @@ Xvfb :99 -screen 0 1280x800x24 &
 DISPLAY=:99 make uji-ui
 ```
 
+Dependensi build (paket **-dev**, bukan runtime — `libtk8.6` saja tidak berisi
+`tk.h`):
+
+```bash
+sudo apt install build-essential tcl8.6-dev tk8.6-dev \
+                 libx11-dev libxext-dev libxss-dev libxft-dev \
+                 libfontconfig1-dev zlib1g-dev xvfb
+```
+
 Kalau perubahanmu menyentuh kemasan:
 
 ```bash

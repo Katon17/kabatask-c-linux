@@ -235,8 +235,9 @@ Failed to execute child process "kabatask" (No such file or directory)
 ## Bangun dari sumber
 
 ```bash
-sudo apt install build-essential libtcl8.6 libtk8.6 libx11-dev \
-                 libxft-dev libfontconfig1-dev xvfb
+sudo apt install build-essential tcl8.6-dev tk8.6-dev \
+                 libx11-dev libxext-dev libxss-dev libxft-dev \
+                 libfontconfig1-dev zlib1g-dev xvfb
 
 make            # biner rilis + tes + pembanding
 make test       # 68 asersi, tanpa GUI
