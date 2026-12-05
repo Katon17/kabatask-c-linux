@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: "Build & tes (gcc)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pasang perkakas
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            build-essential libtcl8.6 libtk8.6 libx11-dev \
+            libxft-dev libfontconfig1-dev xvfb
+
+      - name: Build (peringatan dianggap galat)
+        run: make CFLAGS="-O2 -std=c11 -Wall -Wextra -Werror -Isrc"
+
+      - name: Tes sampler /proc
+        run: make test
+
+      - name: Build dengan AddressSanitizer + UBSan
+        run: |
+          make bersih
+          make asan
+
+      - name: Bangun biner rilis (Tk statis)
+        run: |
+          mkdir -p bin
+          gcc -O2 -std=c11 -o bin/kabatask-c prototipe.c \
+            -I/usr/include/tcl8.6 \
+            -Wl,-Bstatic -ltk8.6 -ltcl8.6 -Wl,-Bdynamic \
+            -lXft -lfontconfig -lX11 -lXss -lXext -lz -lm -ldl -lpthread
+
+      - name: Pastikan biner tidak butuh libtk/libtcl
+        run: |
+          if ldd bin/kabatask-c | grep -E 'libtk|libtcl'; then
+            echo "::error::Biner masih bergantung pada libtk/libtcl dinamis"
+            exit 1
+          fi
+          echo "OK: libtk/libtcl dilink statis"
+
+      - name: Jalankan biner di X virtual (asap)
+        run: |
+          Xvfb :99 -screen 0 1280x800x24 >/dev/null 2>&1 &
+          sleep 1
+          DISPLAY=:99 ./bin/kabatask-c
+
+      - name: Bungkus .deb
+        run: sh paket/deb.sh "$(cat VERSION)" amd64
+
+      - name: Unggah .deb
+        uses: actions/upload-artifact@v4
+        with:
+          name: kabatask-c-deb
+          path: paket/kabatask-c_*.deb
+          if-no-files-found: error

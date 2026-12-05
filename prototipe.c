@@ -1,0 +1,121 @@
+#define _POSIX_C_SOURCE 200809L
+/* prototipe.c — bukti konsep: Tk dari C tanpa Python, tanpa GTK.
+ *
+ * Tujuan: mengukur tiga hal yang jadi alasan menulis ulang dalam C
+ *   1. waktu start (proses + bangun UI)
+ *   2. RSS saat UI sudah tampil
+ *   3. biaya membaca /proc dibanding Python
+ *
+ * Bangun:
+ *   gcc -O2 -o prototipe prototipe.c \
+ *       $(pkg-config --cflags --libs tk) -lm
+ * atau tanpa pkg-config:
+ *   gcc -O2 -o prototipe prototipe.c -I/usr/include/tcl8.6 \
+ *       -ltk8.6 -ltcl8.6 -lX11 -lm
+ */
+#include <tcl.h>
+#include <tk.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+/* RSS proses ini dalam KiB, dibaca dari /proc/self/status */
+static long rss_kb(void)
+{
+    FILE *f = fopen("/proc/self/status", "r");
+    char line[256];
+    long kb = 0;
+    if (!f)
+        return 0;
+    while (fgets(line, sizeof line, f))
+        if (sscanf(line, "VmRSS: %ld kB", &kb) == 1)
+            break;
+    fclose(f);
+    return kb;
+}
+
+static double now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
+}
+
+/* satu putaran membaca /proc/<pid>/stat untuk 200 proses */
+static int baca_proc_sekali(void)
+{
+    int berhasil = 0;
+    for (int i = 0; i < 200; i++) {
+        FILE *f = fopen("/proc/self/stat", "r");
+        if (!f)
+            continue;
+        char buf[512];
+        if (fgets(buf, sizeof buf, f))
+            berhasil++;
+        fclose(f);
+    }
+    return berhasil;
+}
+
+int main(int argc, char **argv)
+{
+    double t0 = now_ms();
+
+    /* ---- 1. inisialisasi Tcl + Tk ---- */
+    Tcl_Interp *interp = Tcl_CreateInterp();
+    if (Tcl_Init(interp) != TCL_OK) {
+        fprintf(stderr, "Tcl_Init gagal: %s\n", Tcl_GetStringResult(interp));
+        return 1;
+    }
+    if (Tk_Init(interp) != TCL_OK) {
+        fprintf(stderr, "Tk_Init gagal: %s\n", Tcl_GetStringResult(interp));
+        return 1;
+    }
+    double t_tk = now_ms();
+
+    /* ---- 2. bangun UI tiruan 200 baris proses ---- */
+    const char *skrip =
+        "wm title . {KabaTask-C (prototipe)};"
+        "wm geometry . 900x560;"
+        "ttk::treeview .t -columns {cpu mem} -show {tree headings};"
+        ".t heading cpu -text CPU;"
+        ".t heading mem -text Memori;"
+        "for {set i 0} {$i < 200} {incr i} {"
+        "  .t insert {} end -text p$i -values [list 1.2 3.4]"
+        "};"
+        "pack .t -fill both -expand 1;"
+        "update idletasks;";
+    if (Tcl_Eval(interp, skrip) != TCL_OK) {
+        fprintf(stderr, "bangun UI gagal: %s\n", Tcl_GetStringResult(interp));
+        return 1;
+    }
+    double t_ui = now_ms();
+
+    /* ---- 3. ukur biaya baca /proc ---- */
+    double t_a = now_ms();
+    int total = 0;
+    for (int putaran = 0; putaran < 20; putaran++)
+        total += baca_proc_sekali();
+    double t_b = now_ms();
+
+    /* ---- 4. laporkan ---- */
+    long kb = rss_kb();
+    printf("waktu start Tcl+Tk      : %6.1f ms\n", t_tk - t0);
+    printf("bangun UI (200 baris)   : %6.1f ms\n", t_ui - t_tk);
+    printf("total sampai UI tampil  : %6.1f ms\n", t_ui - t0);
+    printf("baca /proc 200x x20     : %6.2f ms  (%.3f ms per proses)\n",
+           t_b - t_a, (t_b - t_a) / (200.0 * 20.0));
+    printf("RSS biner C             : %6ld KiB (%.1f MiB)\n", kb, kb / 1024.0);
+    printf("pembacaan /proc berhasil: %d dari 4000\n", total);
+
+    /* tanpa mainloop: keluar segera supaya bisa dijalankan di CI */
+    if (argc > 1 && strcmp(argv[1], "--tetap") == 0) {
+        printf("\n(nilai --tetap: menjalankan mainloop, tekan Ctrl-C untuk keluar)\n");
+        fflush(stdout);
+        Tcl_Eval(interp, "vwait ::selesai");
+    }
+    Tcl_DeleteInterp(interp);
+    return 0;
+}

@@ -1,0 +1,8 @@
+bin/
+tests/test_proc
+tests/banding
+prototipe
+prototipe-statis
+paket/akar/
+paket/*.deb
+*.o

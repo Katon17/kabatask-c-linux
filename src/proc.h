@@ -1,0 +1,82 @@
+/* proc.h — pembaca /proc untuk KabaTask-C.
+ *
+ * Semua yang diperlukan untuk menghitung CPU %, memori (RSS dan PSS), daftar
+ * proses, dan statistik sistem. Tidak ada dependensi selain libc + Linux.
+ */
+#ifndef KABATASK_PROC_H
+#define KABATASK_PROC_H
+
+#include <sys/types.h>
+
+#define PK_MAX_PROSES 1024
+#define PK_NAME_MAX 64
+#define PK_CMDLINE_MAX 256
+
+/* satu proses */
+struct pk_proc {
+    pid_t pid;
+    pid_t ppid;
+    char name[PK_NAME_MAX];       /* nama dari /proc/<pid>/stat (comm) */
+    char state;                   /* R, S, D, Z, T, ... */
+    int nice;
+    int threads;
+
+    unsigned long long utime;     /* tick CPU mode user */
+    unsigned long long stime;     /* tick CPU mode kernel */
+    unsigned long long start;     /* waktu mulai (tick sejak boot) */
+
+    unsigned long long vsz;       /* ukuran memori virtual (bita) */
+    unsigned long long rss;       /* RSS (bita) — cepat, dari statm/stat */
+    unsigned long long pss;       /* PSS (bita) — akurat, dari smaps_rollup; 0 = belum */
+
+    double cpu;                   /* % CPU, skala 100% = seluruh mesin */
+    double mem_pct;               /* % dari total RAM (pakai rss) */
+};
+
+/* --- nilai sistem --- */
+struct pk_system {
+    unsigned long long cpu_total;     /* jumlah semua tick */
+    unsigned long long cpu_idle;      /* idle + iowait */
+    long mem_total_kb;
+    long mem_avail_kb;
+    long swap_total_kb;
+    long swap_free_kb;
+    int ncpu;
+};
+
+/* Waktu mulai sistem (detik sejak boot), untuk uptime */
+double pk_uptime_sec(void);
+
+/* --- pembacaan --- */
+
+/* Baca satu proses. Kembalikan 0 kalau berhasil, -1 kalau gagal/tidak ada. */
+int pk_read_proc(pid_t pid, struct pk_proc *out);
+
+/* Baca PSS satu proses dari /proc/<pid>/smaps_rollup.
+ * Mengembalikan bita, atau 0 kalau tidak boleh dibaca / tidak ada. */
+unsigned long long pk_read_pss(pid_t pid);
+
+/* Isi sistem (CPU total/idle, memori) dari /proc/stat dan /proc/meminfo. */
+int pk_read_system(struct pk_system *out);
+
+/* Pindai semua proses. Mengembalikan jumlah yang terisi, atau -1 kalau /proc
+ * tidak bisa dibuka. Hasil diurutkan menurun berdasarkan CPU. */
+int pk_scan(struct pk_proc *arr, int max, struct pk_system *sys);
+
+/* --- rumus --- */
+
+/* Frekuensi clock kernel (biasanya 100). */
+long pk_hz(void);
+
+/* CPU % dengan skala 100% = SELURUH mesin (sama dengan top / XFCE).
+ *
+ * Ini rumus yang sama dengan cpu_pct() versi Python: ticks_delta dibagi ncpu,
+ * supaya proses yang memakai 1 core penuh pada mesin 4 thread tampil 25%,
+ * bukan 100%. */
+double pk_cpu_pct(unsigned long long ticks_delta, double dt_sec, int ncpu);
+
+/* CPU % sistem dari dua sampel berturut-turut. */
+double pk_system_cpu_pct(unsigned long long total_a, unsigned long long idle_a,
+                         unsigned long long total_b, unsigned long long idle_b);
+
+#endif /* KABATASK_PROC_H */
