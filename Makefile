@@ -33,7 +33,7 @@ TEST      := tests/test_proc
 BANDING   := tests/banding
 UJI_UI    := tests/uji_ui
 
-.PHONY: semua test banding uji-ui asan deb bersih bantu cek-glibc
+.PHONY: semua test banding uji-ui asan deb bersih bantu cek-glibc uji-fortify
 
 semua: $(BINER) $(TEST) $(BANDING)
 	@echo
@@ -64,6 +64,20 @@ $(UJI_UI): tests/uji_ui.c src/ui.c src/tkwrap.c $(INTI) src/*.h
 	@mkdir -p tests
 	$(CC) $(CFLAGS) -o $@ tests/uji_ui.c src/ui.c src/tkwrap.c $(INTI) $(TCL_INC) \
 	  -Wl,-Bstatic -ltk8.6 -ltcl8.6 -Wl,-Bdynamic $(X_LIBS)
+
+
+# Uji build dengan fortify, meniru Ubuntu:
+#   - Ubuntu 22.04 ke atas: gcc SUDAH mendefinisikan _FORTIFY_SOURCE sendiri,
+#     jadi -D langsung memberi "error: _FORTIFY_SOURCE redefined [-Werror]".
+#     Karena itu -U dulu (hapus bawaan), baru -D.
+#   - Fortify menambahkan warn_unused_result pada system(), fscanf(), dst.
+#     Itu yang dulu membuat tests/test_proc.c gagal di runner.
+uji-fortify:
+	@$(MAKE) --no-print-directory bersih >/dev/null
+	@$(MAKE) --no-print-directory \
+	    CFLAGS="-O2 -std=c11 -Wall -Wextra -Werror -Isrc -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3" \
+	    semua >/dev/null
+	@echo "uji-fortify: bersih (build dengan _FORTIFY_SOURCE=3)"
 
 # Biner harus bisa jalan di Ubuntu 22.04 / Mint 21 (glibc 2.35). Kalau angka ini
 # naik, biasanya karena dikompilasi di distro yang lebih baru: pustaka statis

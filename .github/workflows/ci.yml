@@ -35,11 +35,10 @@ jobs:
 
       - name: Build dengan fortify (seperti Ubuntu bawaan)
         run: |
-          # Ubuntu mengaktifkan _FORTIFY_SOURCE, yang menambahkan atribut
-          # warn_unused_result pada system() dan lain-lain. Sandbox Debian tanpa
-          # fortify, jadi langkah ini yang menangkap perbedaan tersebut lebih awal.
-          make bersih
-          make CFLAGS="-O2 -std=c11 -Wall -Wextra -Werror -Isrc -D_FORTIFY_SOURCE=3"
+          # Logika lengkapnya ada di Makefile (target uji-fortify) supaya CI dan
+          # mesin lokal memakai aturan yang sama, tidak bisa berbeda lagi.
+          make uji-fortify
+          make            # bangun ulang tanpa flag fortify untuk langkah berikutnya
 
       - name: Tes sampler /proc + model
         run: make test
