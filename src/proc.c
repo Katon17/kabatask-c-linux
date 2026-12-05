@@ -368,3 +368,164 @@ int pk_read_iosys(struct pk_iosys *out)
     }
     return 0;
 }
+
+/* --- keterangan prosesor ------------------------------------------------ */
+
+static int baca_bilangan(const char *jalur, int bawaan)
+{
+    FILE *f = fopen(jalur, "r");
+    if (!f)
+        return bawaan;
+    int nilai = bawaan;
+    if (fscanf(f, "%d", &nilai) != 1)
+        nilai = bawaan;
+    fclose(f);
+    return nilai;
+}
+
+void pk_read_cpuinfo(struct pk_cpuinfo *out)
+{
+    if (!out)
+        return;
+    memset(out, 0, sizeof *out);
+
+    FILE *f = fopen("/proc/cpuinfo", "r");
+    if (!f) {
+        out->logis = 1;
+        out->inti = 1;
+        out->soket = 1;
+        return;
+    }
+
+    char baris[512];
+    int soket_dilihat[16];
+    int nsoket = 0;
+    int inti_dilihat = -1;
+    int dengan_ht = 0;
+    int max_mhz = 0;
+
+    while (fgets(baris, sizeof baris, f)) {
+        if (strncmp(baris, "model name", 10) == 0 && out->model[0] == '\0') {
+            char *titik = strchr(baris, ':');
+            if (titik) {
+                while (*++titik == ' ')
+                    ;
+                size_t n = strlen(titik);
+                while (n > 0 && (titik[n - 1] == '\n' || titik[n - 1] == '\r'))
+                    titik[--n] = '\0';
+                snprintf(out->model, sizeof out->model, "%s", titik);
+            }
+        } else if (strncmp(baris, "processor", 9) == 0) {
+            out->logis++;
+        } else if (strncmp(baris, "cpu cores", 9) == 0) {
+            char *titik = strchr(baris, ':');
+            if (titik)
+                inti_dilihat = atoi(titik + 1);
+        } else if (strncmp(baris, "physical id", 11) == 0) {
+            char *titik = strchr(baris, ':');
+            if (titik) {
+                int id = atoi(titik + 1);
+                int sudah = 0;
+                for (int k = 0; k < nsoket; k++)
+                    if (soket_dilihat[k] == id)
+                        sudah = 1;
+                if (!sudah && nsoket < 16)
+                    soket_dilihat[nsoket++] = id;
+            }
+        } else if (strncmp(baris, "flags", 5) == 0) {
+            if (strstr(baris, " ht ") || strstr(baris, " ht\n"))
+                dengan_ht = 1;
+        } else if (strncmp(baris, "cpu MHz", 7) == 0 && max_mhz == 0) {
+            char *titik = strchr(baris, ':');
+            if (titik)
+                max_mhz = (int)(atof(titik + 1) + 0.5);
+        } else if (strncmp(baris, "cache size", 10) == 0) {
+            char *titik = strchr(baris, ':');
+            if (titik && out->l3_kb == 0) {
+                int kb = atoi(titik + 1);
+                if (kb > 0)
+                    out->l3_kb = kb;      /* x86 menamai cache terakhir L3/L2 */
+            }
+        }
+    }
+    fclose(f);
+
+    if (out->logis < 1)
+        out->logis = 1;
+    if (nsoket > 0)
+        out->soket = nsoket;
+    else
+        out->soket = 1;
+
+    if (inti_dilihat > 0)
+        out->inti = inti_dilihat * (out->soket > 0 ? out->soket : 1);
+    else if (dengan_ht && out->logis > 1)
+        out->inti = out->logis / 2;
+    else
+        out->inti = out->logis;
+    if (out->inti < 1)
+        out->inti = 1;
+
+    /* frekuensi maksimum: sysfs lebih tepat daripada cpu MHz saat ini */
+    int dari_sysfs = baca_bilangan("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq", 0);
+    if (dari_sysfs > 0)
+        out->max_mhz = dari_sysfs / 1000;      /* kHz -> MHz */
+    else
+        out->max_mhz = max_mhz;
+
+    /* cache dari sysfs (lebih rinci daripada satu baris cache size) */
+    for (int i = 0; i < 5; i++) {
+        char jalur[128], isi[64];
+        snprintf(jalur, sizeof jalur,
+                 "/sys/devices/system/cpu/cpu0/cache/index%d/level", i);
+        FILE *g = fopen(jalur, "r");
+        if (!g)
+            continue;
+        int tingkat = 0;
+        if (fscanf(g, "%d", &tingkat) != 1)
+            tingkat = 0;
+        fclose(g);
+        snprintf(jalur, sizeof jalur,
+                 "/sys/devices/system/cpu/cpu0/cache/index%d/size", i);
+        g = fopen(jalur, "r");
+        if (!g)
+            continue;
+        if (!fgets(isi, sizeof isi, g)) {
+            fclose(g);
+            continue;
+        }
+        fclose(g);
+        int kb = atoi(isi);
+        if (isi[strlen(isi) - 2] == 'M')
+            kb *= 1024;
+        if (tingkat == 1)
+            out->l1_kb += kb;
+        else if (tingkat == 2 && out->l2_kb == 0)
+            out->l2_kb = kb;
+        else if (tingkat == 3 && out->l3_kb == 0)
+            out->l3_kb = kb;
+    }
+}
+
+int pk_cpu_mhz_sekarang(void)
+{
+    /* rata-rata cpu MHz dari /proc/cpuinfo — seperti "Speed" di Windows */
+    FILE *f = fopen("/proc/cpuinfo", "r");
+    if (!f)
+        return 0;
+    char baris[512];
+    double jumlah = 0.0;
+    int n = 0;
+    while (fgets(baris, sizeof baris, f))
+        if (strncmp(baris, "cpu MHz", 7) == 0) {
+            char *titik = strchr(baris, ':');
+            if (titik) {
+                jumlah += atof(titik + 1);
+                n++;
+            }
+        }
+    fclose(f);
+    if (n == 0)
+        return 0;
+    return (int)(jumlah / n + 0.5);
+}

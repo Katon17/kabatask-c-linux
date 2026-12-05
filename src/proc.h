@@ -34,6 +34,22 @@ struct pk_proc {
     double mem_pct;               /* % dari total RAM (pakai rss) */
 };
 
+/* --- keterangan prosesor (dibaca sekali, isinya tetap) --- */
+struct pk_cpuinfo {
+    char model[80];                   /* "Intel(R) Core(TM) i7-7600U CPU @ 2.80GHz" */
+    int inti;                         /* inti fisik */
+    int logis;                        /* thread / logical processors */
+    int soket;                        /* jumlah soket (physical id unik) */
+    int max_mhz;                      /* frekuensi maksimum (0 kalau tak diketahui) */
+    int l1_kb, l2_kb, l3_kb;          /* ukuran cache, 0 kalau tak diketahui */
+};
+
+/* Baca /proc/cpuinfo + /sys/devices/system/cpu. Cukup dipanggil sekali. */
+void pk_read_cpuinfo(struct pk_cpuinfo *out);
+
+/* Frekuensi rata-rata saat ini (MHz). */
+int pk_cpu_mhz_sekarang(void);
+
 /* --- nilai sistem --- */
 struct pk_system {
     unsigned long long cpu_total;     /* jumlah semua tick */

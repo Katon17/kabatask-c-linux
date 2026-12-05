@@ -215,3 +215,13 @@ objdump -T /usr/bin/kabatask-c | grep -oP 'GLIBC_[0-9.]+' | sort -uV | tail -1
 MIT — sama dengan KabaTask.
 
 Dibuat di Semarang oleh **Katon Bagaskoro**, dengan bantuan 19 model AI.
+
+## Riwayat versi / Version history
+
+| Versi | Isi |
+| ----- | --- |
+| `1.0.0-m10` | Halaman Kinerja disusun ulang mengikuti Windows 11: empat kartu mini dengan percikan (CPU · Memori · Disk · Jaringan) di kiri, nama prosesor + grafik area 60 detik di kanan, di bawahnya delapan baris statistik (Pemakaian · Kecepatan · Proses · Thread · Inti · Prosesor logis · Uptime · Cache L1/L2/L3). Data CPU kini jujur: sampel dengan jeda < 0,2 s tidak lagi dipakai sehingga grafik tidak melompat 0 → 50 % → 0 %. |
+| `1.0.0-m9` | Nomor versi dinaikkan; pemasangan lewat GDebi tidak lagi tampak macet (6 berkas dalam paket). |
+| `1.0.0-m8` | Skrip Tcl dibongkar ke `$XDG_RUNTIME_DIR` sekali saja; `dpkg -i` selesai dalam 0,1 detik. |
+| `1.0.0-m7` | `tcl8.6` + `tk8.6` dikemas jadi satu `skrip.tar.gz`. |
+| `1.0.0-m6` | `--ukur-saja` dijalankan sebelum `Tk_Init`; postinst dihapus; kompresi `-Zgzip`. |

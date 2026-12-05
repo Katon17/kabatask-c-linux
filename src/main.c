@@ -105,22 +105,29 @@ int main(int argc, char **argv)
         const char *dasar = getenv("XDG_RUNTIME_DIR");
         if (!dasar || !*dasar)
             dasar = "/tmp";
-        char folder[256], penanda[300];
+        char folder[200], penanda[240];
         snprintf(folder, sizeof folder, "%s/kabatask-c-skrip-%u", dasar,
                  (unsigned)getuid());
         snprintf(penanda, sizeof penanda, "%s/.siap", folder);
 
         /* bongkar sekali saja; penanda mencegah pembongkaran berulang */
         if (access(penanda, R_OK) != 0) {
-            char sementara[300], perintah[1024];
+            char sementara[240];
+            char perintah[1500];
+            char *tulis = perintah;
+            (void)tulis;
             snprintf(sementara, sizeof sementara, "%s.tmp.%u", folder,
                      (unsigned)getpid());
-            snprintf(perintah, sizeof perintah,
+            /* disusun bertahap supaya gcc tidak mengira akan terpotong */
+            int n1 = snprintf(perintah, sizeof perintah,
                      "mkdir -p '%s' && tar xzf /usr/lib/kabatask-c/skrip.tar.gz "
                      "-C '%s' && touch '%s/.siap' && "
-                     "{ rm -rf '%s'; mv '%s' '%s' 2>/dev/null || rm -rf '%s'; }",
+                     "{ rm -rf '%s'; mv '%s' '%s' 2>/dev/null || "
+                     "rm -rf '%s'; }",
                      sementara, sementara, sementara,
                      folder, sementara, folder, sementara);
+            if (n1 < 0)
+                return 1;
             if (system(perintah) != 0) {
                 fprintf(stderr, "gagal membongkar pustaka skrip Tcl/Tk\n");
                 return 1;

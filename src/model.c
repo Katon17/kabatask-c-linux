@@ -100,7 +100,10 @@ int pk_detak(struct pk_app *app)
 
     static struct pk_system sys_lalu;
     static int ada_lalu = 0;
-    if (ada_lalu) {
+    /* Jangan hitung % CPU kalau jarak dua sampel terlalu pendek: satu-dua jiffy
+     * saja menghasilkan angka palsu (0 %, 50 %, 100 %) yang lalu mengotori
+     * grafik 60 detik. Pada detak normal (1000 ms) syarat ini selalu terpenuhi. */
+    if (ada_lalu && dt >= 0.2) {
         app->cpu_sistem = pk_system_cpu_pct(sys_lalu.cpu_total, sys_lalu.cpu_idle,
                                             sys.cpu_total, sys.cpu_idle);
         if (ada_io) {
