@@ -26,7 +26,7 @@ double fmod(double, double);
 #include <unistd.h>
 
 #ifndef PK_VERSI
-#define PK_VERSI "1.0.0-m2"
+#define PK_VERSI "1.0.0-m3"
 #endif
 
 /* RSS proses ini dalam KiB, dibaca dari /proc/self/status */
