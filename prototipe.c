@@ -26,7 +26,7 @@ double fmod(double, double);
 #include <unistd.h>
 
 #ifndef PK_VERSI
-#define PK_VERSI "1.0.0-m1"
+#define PK_VERSI "1.0.0-m2"
 #endif
 
 /* RSS proses ini dalam KiB, dibaca dari /proc/self/status */
@@ -71,8 +71,37 @@ int main(int argc, char **argv)
 {
     double t0 = now_ms();
 
-    /* ---- 1. inisialisasi Tcl + Tk ---- */
+    /* ---- 1. inisialisasi Tcl + Tk ----
+     *
+     * Tcl mencari init.tcl di beberapa tempat standar. Kalau sistem punya Tcl
+     * versi lain (mis. Mint 22.3 punya 8.6.14 sementara biner ini membawa
+     * 8.6.16), init.tcl sistem akan menolak dengan "version conflict".
+     * Karena itu paket membawa pustaka skripnya sendiri, dan biner ini
+     * menunjuk ke situ lebih dulu.
+     *
+     * Urutan yang dicoba:
+     *   1. KABATASK_TCL_LIB (variabel lingkungan, untuk pengujian)
+     *   2. /usr/lib/kabatask-c/tcl8.6  <- dibawa paket .deb, versinya PASTI cocok
+     *   3. /usr/share/tcltk/tcl8.6     <- milik sistem
+     */
+    const char *tcl_lib = getenv("KABATASK_TCL_LIB");
+    if (!tcl_lib && access("/usr/lib/kabatask-c/tcl8.6/init.tcl", R_OK) == 0)
+        tcl_lib = "/usr/lib/kabatask-c/tcl8.6";
+    if (!tcl_lib && access("/usr/share/tcltk/tcl8.6/init.tcl", R_OK) == 0)
+        tcl_lib = "/usr/share/tcltk/tcl8.6";
     Tcl_Interp *interp = Tcl_CreateInterp();
+
+    if (tcl_lib)
+        Tcl_SetVar(interp, "tcl_library", tcl_lib, TCL_GLOBAL_ONLY);
+
+    /* Tk juga perlu tahu letak pustaka skripnya sendiri */
+    const char *tk_lib = getenv("KABATASK_TK_LIB");
+    if (!tk_lib && access("/usr/lib/kabatask-c/tk8.6/tk.tcl", R_OK) == 0)
+        tk_lib = "/usr/lib/kabatask-c/tk8.6";
+    if (!tk_lib && access("/usr/share/tcltk/tk8.6/tk.tcl", R_OK) == 0)
+        tk_lib = "/usr/share/tcltk/tk8.6";
+    if (tk_lib)
+        Tcl_SetVar(interp, "tk_library", tk_lib, TCL_GLOBAL_ONLY);
     if (Tcl_Init(interp) != TCL_OK) {
         fprintf(stderr, "Tcl_Init gagal: %s\n", Tcl_GetStringResult(interp));
         return 1;

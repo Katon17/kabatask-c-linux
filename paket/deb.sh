@@ -39,6 +39,49 @@ EOF
 cp "$HERE/bin/kabatask-c" "$AKAR/usr/bin/kabatask-c"
 chmod 755 "$AKAR/usr/bin/kabatask-c"
 
+# Pustaka skrip Tcl/Tk ikut dibawa.
+#
+# Kenapa perlu: biner membawa Tcl/Tk STATIS versi tertentu (mis. 8.6.16), tetapi
+# init.tcl di sistem pengguna bisa versi lain (Mint 22.3 = 8.6.14). Tcl menuntut
+# versi yang sama persis ("package require -exact Tcl 8.6.16") sehingga menolak
+# init.tcl sistem:
+#
+#   version conflict for package "Tcl": have 8.6.16, need exactly 8.6.14
+#
+# Dengan membawa pustaka skripnya sendiri ke /usr/lib/kabatask-c/, biner selalu
+# memakai pasangan yang cocok, di distro mana pun. Sengaja TIDAK ditaruh di
+# /usr/share/tcltk/ karena folder itu milik paket libtcl8.6/libTk8.6 sistem —
+# menaruh berkas di sana membuat dpkg menolak dengan
+# "trying to overwrite ... which is also in package libtcl8.6".
+TCL_SKRIP=""
+for kandidat in /usr/share/tcltk/tcl8.6 /usr/share/tcl/tcl8.6 /usr/share/tcl8.6; do
+    if [ -f "$kandidat/init.tcl" ] && [ -d "$kandidat/encoding" ]; then
+        TCL_SKRIP="$kandidat"
+        break
+    fi
+done
+TK_SKRIP=""
+for kandidat in /usr/share/tcltk/tk8.6 /usr/share/tcl/tk8.6 /usr/share/tk8.6; do
+    if [ -f "$kandidat/tk.tcl" ]; then
+        TK_SKRIP="$kandidat"
+        break
+    fi
+done
+
+if [ -n "$TCL_SKRIP" ]; then
+    mkdir -p "$AKAR/usr/lib/kabatask-c"
+    cp -a "$TCL_SKRIP" "$AKAR/usr/lib/kabatask-c/tcl8.6"
+    echo "pustaka Tcl dibawa: $TCL_SKRIP ($(du -sh "$TCL_SKRIP" | cut -f1))"
+else
+    echo "PERINGATAN: pustaka skrip Tcl tidak ditemukan, biner akan memakai milik sistem" >&2
+fi
+
+if [ -n "$TK_SKRIP" ]; then
+    mkdir -p "$AKAR/usr/lib/kabatask-c"
+    cp -a "$TK_SKRIP" "$AKAR/usr/lib/kabatask-c/tk8.6"
+    echo "pustaka Tk dibawa : $TK_SKRIP ($(du -sh "$TK_SKRIP" | cut -f1))"
+fi
+
 cat > "$AKAR/usr/share/applications/kabatask-c.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application

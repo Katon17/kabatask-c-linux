@@ -88,6 +88,47 @@ double pk_cpu_pct(unsigned long long ticks_delta, double dt_sec, int ncpu)
 Skala: **100 % = seluruh mesin** (seperti `top` dan Manager Tugas XFCE).
 Proses yang memakai satu core penuh pada mesin 4 thread tampil **25 %**.
 
+
+---
+
+## Catatan kompatibilitas (penting)
+
+Biner membawa **Tcl/Tk statis** versi tertentu. Karena `init.tcl` menuntut versi
+yang sama persis, paket **ikut membawa pustaka skrip** Tcl/Tk ke:
+
+```
+/usr/lib/kabatask-c/tcl8.6/
+/usr/lib/kabatask-c/tk8.6/
+```
+
+Biner mencari di urutan itu lebih dulu, baru jatuh ke `/usr/share/tcltk/` milik
+sistem. Tanpa ini, di Linux Mint 22.3 (Tcl 8.6.14) muncul:
+
+```
+version conflict for package "Tcl": have 8.6.16, need exactly 8.6.14
+```
+
+Pustaka sengaja **tidak** ditaruh di `/usr/share/tcltk/`, karena folder itu milik
+paket `libtcl8.6` sistem dan dpkg akan menolak:
+
+```
+trying to overwrite '/usr/share/tcltk/tcl8.6/auto.tcl',
+which is also in package libtcl8.6
+```
+
+### glibc
+
+Biner menuntut **glibc >= 2.35** (Ubuntu 22.04 / Mint 21 ke atas). Ini karena
+Tk memanggil `fmod`, yang pada glibc baru ber-versi `GLIBC_2.38`.
+`src/shim.c` menyediakan `fmod` sendiri sehingga ketergantungan itu hilang.
+
+Verifikasi:
+
+```bash
+objdump -T /usr/bin/kabatask-c | grep -oP 'GLIBC_[0-9.]+' | sort -uV | tail -1
+# harus GLIBC_2.35, bukan 2.38
+```
+
 ---
 
 ## Peta jalan
