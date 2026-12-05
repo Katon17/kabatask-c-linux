@@ -8,8 +8,12 @@ on:
 
 jobs:
   build:
-    name: "Build & tes (gcc, Debian)"
-    runs-on: ubuntu-latest
+    name: "Build & tes (gcc, Ubuntu 22.04)"
+    # SENGAJA 22.04, bukan ubuntu-latest: biner menuntut glibc dari distro tempat
+    # ia dibangun. Di runner baru, libtk8.6.a menarik simbol glibc 2.42 sehingga
+    # .deb-nya tidak bisa dipasang di Linux Mint 22.3 (glibc 2.39). 22.04 = dasar
+    # glibc 2.35, sama dengan batas minimum yang dijanjikan README.
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
 
@@ -57,13 +61,7 @@ jobs:
           echo "OK: libtk/libtcl dilink statis"
 
       - name: Pastikan tidak menuntut glibc > 2.35
-        run: |
-          paling=$(objdump -T bin/kabatask-c | grep -oP 'GLIBC_[0-9.]+' | sort -uV | tail -1)
-          echo "glibc tertinggi: $paling"
-          if [ "$paling" \> "GLIBC_2.35" ]; then
-            echo "::error::Biner menuntut $paling (tambalan src/shim.c mungkin tertinggal)"
-            exit 1
-          fi
+        run: make cek-glibc
 
       - name: Uji antarmuka di X virtual
         run: |

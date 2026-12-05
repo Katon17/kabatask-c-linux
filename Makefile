@@ -33,7 +33,7 @@ TEST      := tests/test_proc
 BANDING   := tests/banding
 UJI_UI    := tests/uji_ui
 
-.PHONY: semua test banding uji-ui asan deb bersih bantu
+.PHONY: semua test banding uji-ui asan deb bersih bantu cek-glibc
 
 semua: $(BINER) $(TEST) $(BANDING)
 	@echo
@@ -64,6 +64,18 @@ $(UJI_UI): tests/uji_ui.c src/ui.c src/tkwrap.c $(INTI) src/*.h
 	@mkdir -p tests
 	$(CC) $(CFLAGS) -o $@ tests/uji_ui.c src/ui.c src/tkwrap.c $(INTI) $(TCL_INC) \
 	  -Wl,-Bstatic -ltk8.6 -ltcl8.6 -Wl,-Bdynamic $(X_LIBS)
+
+# Biner harus bisa jalan di Ubuntu 22.04 / Mint 21 (glibc 2.35). Kalau angka ini
+# naik, biasanya karena dikompilasi di distro yang lebih baru: pustaka statis
+# Tk/Tcl di distro itu menarik simbol glibc baru. Bangun di Ubuntu 22.04.
+cek-glibc: $(BINER)
+	@tertinggi=$$(objdump -T $(BINER) | grep -oP 'GLIBC_[0-9.]+' | sort -uV | tail -1); \
+	echo "glibc tertinggi yang dituntut: $$tertinggi"; \
+	if [ "$$tertinggi" \> "GLIBC_2.35" ]; then \
+	    echo "GALAT: $$tertinggi > GLIBC_2.35 → biner tidak jalan di Ubuntu 22.04/Mint 21"; \
+	    echo "       bangun di Ubuntu 22.04 (lihat .github/workflows/ci.yml)"; \
+	    exit 1; \
+	fi
 
 uji-ui: $(UJI_UI)
 	@if [ -z "$$DISPLAY" ]; then \

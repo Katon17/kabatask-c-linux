@@ -12,8 +12,10 @@ permissions:
 
 jobs:
   rilis:
-    name: "Bangun .deb & buat Release"
-    runs-on: ubuntu-latest
+    name: "Bangun .deb & buat Release (Ubuntu 22.04)"
+    # HARUS 22.04: .deb yang dibangun di runner baru menuntut glibc 2.42 dan tidak
+    # bisa dipasang di Mint 22.3 / Ubuntu 22.04. 22.04 = glibc 2.35.
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
 
@@ -36,6 +38,7 @@ jobs:
       - name: Uji dulu (jangan merilis yang belum lolos)
         run: |
           make
+          make cek-glibc
           make test
           make asan
           Xvfb :99 -screen 0 1280x800x24 >/dev/null 2>&1 &
