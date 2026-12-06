@@ -11,7 +11,7 @@ Proses / Kinerja / Tentang, kartu ringkasan, tabel proses, dan grafik 60 detik.
 
 | | |
 |---|---|
-| **Versi** | `1.0.0-m21` |
+| **Versi** | `1.0.0-m22` |
 | **Lisensi** | MIT |
 | **Bahasa** | C11 (tanpa pustaka pihak ketiga) |
 | **Dependensi runtime** | `libc6`, `libfreetype6`, `libfontconfig1`, `libx11-6` — itu saja |
@@ -41,12 +41,12 @@ Proses / Kinerja / Tentang, kartu ringkasan, tabel proses, dan grafik 60 detik.
 
 ## Pasang
 
-Unduh `kabatask-c_1.0.0-m21_amd64.deb` dari halaman
+Unduh `kabatask-c_1.0.0-m22_amd64.deb` dari halaman
 [Releases](https://github.com/Katon17/kabatask-c/releases), lalu **klik dua kali**
 (GDebi) atau:
 
 ```bash
-sudo apt install ./kabatask-c_1.0.0-m21_amd64.deb
+sudo apt install ./kabatask-c_1.0.0-m22_amd64.deb
 ```
 
 Periksa:
@@ -420,7 +420,7 @@ sudo fuser -v /var/lib/dpkg/lock-frontend
 Paket tidak lengkap — `/usr/lib/kabatask-c/skrip.tar.gz` hilang. Pasang ulang:
 
 ```bash
-sudo apt install --reinstall ./kabatask-c_1.0.0-m21_amd64.deb
+sudo apt install --reinstall ./kabatask-c_1.0.0-m22_amd64.deb
 ```
 </details>
 
@@ -458,6 +458,6 @@ Tabel m6 → m21 ada di [CHANGELOG.md](CHANGELOG.md). Tiga yang terakhir:
 | Versi | Isi |
 | ----- | --- |
 | `1.0.0-m22` | **Tanda pilihan tidak lagi hilang pada baris berat.** Keluhan "mark biru hilang, biasanya saat pemakaian di atas 1 GB" ternyata bukan soal angka besar: baris seperti `firefox-bin (83112)` berubah menjadi `firefox-bin (3 proses)` ketika jumlah anggotanya berubah, dan pencocokan lama berpatokan pada PID di dalam teks. Pilihan kini disimpan sebagai **nama grup + PID**, dibuang hanya setelah 4 detak berturut-turut tidak ditemukan, dan **Akhiri tugas** mencari grup lewat nama — sebelumnya memakai indeks baris yang berubah tiap detak sehingga bisa berakhir menunjuk proses lain. Dua uji baru: tanda bertahan 6/6 detak, dan baris gabungan bisa ditandai. |
-| `1.0.0-m21` | **Pintasan papan tuts ikut diperbaiki.** `Ctrl+Shift+Esc` di XFCE disimpan di kanal xfconf `xfce4-keyboard-shortcuts` (`/commands/custom/<Primary><Shift>Escape`), bukan di berkas `.desktop` — jadi mengganti menu saja tidak menyembuhkannya, dan menekan tombol itu memunculkan *"Failed to execute child process 'kabatask'"*. `kabatask-shortcut` kini membaca kanal itu, menampilkan entri yang masih menunjuk versi Python pada `status`, dan menimpanya pada `pasang` (perintah baru `tuts` untuk hanya itu). Nama tombolnya tidak diubah, hanya perintahnya. |
+| `1.0.0-m22` | **Pintasan papan tuts ikut diperbaiki.** `Ctrl+Shift+Esc` di XFCE disimpan di kanal xfconf `xfce4-keyboard-shortcuts` (`/commands/custom/<Primary><Shift>Escape`), bukan di berkas `.desktop` — jadi mengganti menu saja tidak menyembuhkannya, dan menekan tombol itu memunculkan *"Failed to execute child process 'kabatask'"*. `kabatask-shortcut` kini membaca kanal itu, menampilkan entri yang masih menunjuk versi Python pada `status`, dan menimpanya pada `pasang` (perintah baru `tuts` untuk hanya itu). Nama tombolnya tidak diubah, hanya perintahnya. |
 | `1.0.0-m20` | **Pintasan resmi menggantikan versi Python.** (a) Jendela mendaftar sebagai `tk`/`Tk`, bukan `KabaTask-C` — sekarang `argv0` diatur sebelum `Tk_Init` sehingga WM_CLASS = `kabatask-c`/`Kabatask-c`; (b) `.desktop` tidak punya `StartupWMClass`; (c) paket tidak menyatakan `Replaces/Conflicts kabatask` padahal biner tujuannya sama. Ditambah alat baru **`kabatask-shortcut`**. |
 | `1.0.0-m19` | **Ikon baru** (detak nadi + pinguin Linux), sembilan ukuran. Dua bug: paket dulu hanya membawa ikon 16×16 (`break` setelah berkas pertama), dan jendela tidak memasang ikon sama sekali. |
