@@ -14,7 +14,7 @@ graphs.
 
 | | |
 |---|---|
-| **Version** | `1.0.0-m22` |
+| **Version** | `1.0.0-m23` |
 | **License** | MIT |
 | **Language** | C11 (no third-party libraries) |
 | **Runtime dependencies** | `libc6`, `libfreetype6`, `libfontconfig1`, `libx11-6` — that's all |
@@ -44,12 +44,12 @@ graphs.
 
 ## Install
 
-Download `kabatask-c_1.0.0-m22_amd64.deb` from the
+Download `kabatask-c_1.0.0-m23_amd64.deb` from the
 [Releases](https://github.com/Katon17/kabatask-c/releases) page, then **double
 click** it (GDebi) or:
 
 ```bash
-sudo apt install ./kabatask-c_1.0.0-m22_amd64.deb
+sudo apt install ./kabatask-c_1.0.0-m23_amd64.deb
 ```
 
 Check it:
@@ -445,7 +445,7 @@ The package is incomplete — `/usr/lib/kabatask-c/skrip.tar.gz` is missing.
 Reinstall:
 
 ```bash
-sudo apt install --reinstall ./kabatask-c_1.0.0-m22_amd64.deb
+sudo apt install --reinstall ./kabatask-c_1.0.0-m23_amd64.deb
 ```
 </details>
 
@@ -478,11 +478,12 @@ Support development: [Saweria](https://saweria.co/kabako) · [Ko-fi](https://ko-
 
 ## Version history
 
-The full m1 → m22 table is in [CHANGELOG.md](CHANGELOG.md) (Indonesian). The last
+The full m1 → m23 table is in [CHANGELOG.md](CHANGELOG.md) (Indonesian). The last
 three:
 
 | Version | Summary |
 | ------- | --- |
+| `1.0.0-m23` | **The search box finally filters.** The entry had no `-textvariable`, so `$::cari` (which the filter reads) was never filled — you could type into it with no effect. It is now bound to `::cari` through a `trace`, so typing, pasting, deleting and capitals all filter (before, only `<KeyRelease>` did). The status bar reports the number of matches (`· cari sys: 4 cocok`), so a search with no results is obvious, and **Esc** clears the box. The old test was fixed too: it set `::cari` directly and therefore passed while the box was broken — it now types into the entry. |
 | `1.0.0-m22` | **The selected row no longer loses its highlight on heavy rows.** The report "the blue mark disappears, usually when usage is above 1 GB" was not about the number itself: a row such as `firefox-bin (83112)` becomes `firefox-bin (3 processes)` when the group member count changes, and the old matching relied on the PID inside that text. The selection is now stored as **group name + PID**, dropped only after four consecutive ticks without a match, and **End task** looks the group up by name — it used to use a row index that changes every tick and could end up pointing at a different process. Two new tests: the mark survives 6/6 redraws, and a grouped row stays selectable. |
 | `1.0.0-m21` | **Keyboard shortcut fixed too.** XFCE stores `Ctrl+Shift+Esc` in the xfconf channel `xfce4-keyboard-shortcuts` (`/commands/custom/<Primary><Shift>Escape`), not in a `.desktop` file, so replacing the menu entry did not help and pressing the key printed *"Failed to execute child process 'kabatask'"*. `kabatask-shortcut` now reads that channel, lists stale entries under `status`, and rewrites them under `pasang`. The key binding itself is untouched, only the command. |
 | `1.0.0-m20` | **Official shortcut replacing the Python version.** (a) The window registered as `tk`/`Tk` instead of `KabaTask-C` — `argv0` is now set before `Tk_Init`, giving `WM_CLASS = kabatask-c`/`Kabatask-c`; (b) the `.desktop` file had no `StartupWMClass`; (c) the package did not declare `Replaces/Conflicts kabatask` even though both install the same binary path. Also adds the new **`kabatask-shortcut`** tool. |

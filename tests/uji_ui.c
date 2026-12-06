@@ -150,15 +150,46 @@ int main(void)
     periksa("status terbaca (bukan huruf mentah)",
             strcmp(status, "S") != 0 && strcmp(status, "R") != 0, status);
 
-    /* Kotak cari */
-    Tcl_Eval(i, "set ::cari ssh; kabatask_saring");
-    int ssh = angka(i, "llength [.batang.isi.tumpuk.proses.bingkai.t children {}]");
-    snprintf(catatan, sizeof catatan, "%d baris", ssh);
-    periksa("cari 'ssh' menyaring", ssh > 0 && ssh < semua, catatan);
+    /* Kotak cari — DIKETIK lewat entry, bukan dengan menyetel ::cari langsung.
+     *
+     * Uji lama memakai "set ::cari ssh" sehingga lolos walau entry-nya tidak
+     * punya -textvariable sama sekali; akibatnya kotak cari di aplikasi asli
+     * bisa diketik tanpa menyaring apa pun (m22: keluhan pengguna). Uji ini
+     * meniru pengguna: mengetik ke entry, lalu menekan tombol lewat binding. */
+    {
+        const char *tv = teks(i, ".batang.isi.tumpuk.proses.cari.e cget -textvariable");
+        snprintf(catatan, sizeof catatan, "-textvariable=[%s]", tv);
+        periksa("kotak cari terhubung ke variabel ::cari",
+                strcmp(tv, "::cari") == 0, catatan);
 
-    Tcl_Eval(i, "set ::cari {}; kabatask_saring");
-    periksa("cari dikosongkan memulihkan",
-            angka(i, "llength [.batang.isi.tumpuk.proses.bingkai.t children {}]") == semua, "");
+        Tcl_Eval(i, ".batang.isi.tumpuk.proses.cari.e delete 0 end");
+        Tcl_Eval(i, ".batang.isi.tumpuk.proses.cari.e insert end ssh; update");
+        const char *var = teks(i, "set ::cari");
+        snprintf(catatan, sizeof catatan, "::cari=[%s]", var);
+        periksa("mengetik di kotak cari mengisi ::cari", strcmp(var, "ssh") == 0, catatan);
+
+        /* tidak perlu event tombol: variabel ::cari dipantau (trace) */
+        Tcl_Eval(i, "update");
+        int ssh = angka(i, "llength [.batang.isi.tumpuk.proses.bingkai.t children {}]");
+        snprintf(catatan, sizeof catatan, "%d baris dari %d", ssh, semua);
+        periksa("mengetik 'ssh' menyaring tabel", ssh > 0 && ssh < semua, catatan);
+
+        /* pencarian yang tidak menghasilkan apa pun harus terlihat jelas */
+        Tcl_Eval(i, ".batang.isi.tumpuk.proses.cari.e delete 0 end");
+        Tcl_Eval(i, ".batang.isi.tumpuk.proses.cari.e insert end zzzz-tidak-ada; update");
+        int kosong = angka(i, "llength [.batang.isi.tumpuk.proses.bingkai.t children {}]");
+        const char *kanan = teks(i, ".status.kanan cget -text");
+        snprintf(catatan, sizeof catatan, "%d baris, status=[%s]", kosong, kanan);
+        periksa("pencarian tanpa hasil memberi tahu di bilah status",
+                kosong == 0 && strstr(kanan, "cocok") != NULL, catatan);
+
+        /* dikosongkan memulihkan seluruh daftar */
+        Tcl_Eval(i, ".batang.isi.tumpuk.proses.cari.e delete 0 end; update");
+        int balik = angka(i, "llength [.batang.isi.tumpuk.proses.bingkai.t children {}]");
+        snprintf(catatan, sizeof catatan, "%d baris (semula %d)", balik, semua);
+        periksa("menghapus isi kotak cari memulihkan daftar", balik == semua, catatan);
+    }
+
 
     /* Bahasa */
     Tcl_Eval(i, "kabatask_setbhs 1");

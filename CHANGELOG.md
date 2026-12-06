@@ -8,6 +8,31 @@ versi memakai penomoran `1.0.0-mN` selama masih tahap penyesuaian.
 > releases are summarised in English at the end of
 > [`README.en.md`](README.en.md#version-history).
 
+## [1.0.0-m23] — 2026-11-27
+
+### Diperbaiki
+- **Kotak cari tidak menyaring apa pun.** Entry-nya dibuat tanpa
+  `-textvariable`, sehingga `$::cari` yang dibaca `kabatask_saring` selalu
+  kosong; tulisan bisa diketik tetapi tabel tidak berubah. Kini terhubung ke
+  `::cari` dan penyaringan dipicu oleh **`trace` variabel**, bukan `<KeyRelease>`
+  — jadi menempel (klik kanan), menghapus lewat menu, dan huruf besar (Shift)
+  ikut bekerja.
+- Bilah status menyebut jumlah hasil saat mencari
+  (`CPU 2x · 1.9 GB RAM · cari sys: 4 cocok`), supaya pencarian tanpa hasil tidak
+  tampak seperti aplikasi rusak.
+- `Esc` mengosongkan kotak cari.
+- Teks bilah status disusun utuh di C lalu dikirim dengan kurung kurawal; versi
+  pertama memakai kutip bersarang di dalam format Tcl sehingga perintahnya putus
+  dan `catch` menelan galatnya.
+- `cmd_saring` menyalin isi variabel ke buffer milik sendiri lebih dulu
+  (`-Wdangling-pointer`).
+
+### Uji
+- Uji lama **menyamar**: ia menyetel `set ::cari ssh` langsung, jadi lolos
+  walaupun kotak cari di aplikasi asli tidak berfungsi. Sekarang uji mengetik ke
+  entry, memeriksa `-textvariable`, dan memastikan pencarian tanpa hasil
+  dilaporkan di bilah status.
+
 ## [1.0.0-m22] — 2026-11-27
 
 ### Diperbaiki

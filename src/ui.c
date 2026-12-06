@@ -98,6 +98,7 @@ struct pk_ui {
      * teks ber-PID dan pilihan lama dianggap hilang. Nama grup stabil. */
     char nama_terpilih[PK_NAME_MAX];
     int pilihan_hilang;     /* berapa detak berturut-turut barisnya tak ditemukan */
+    int hasil_cari;         /* jumlah baris yang lolos saringan pencarian */
     /* 1 = tabel sedang dibangun ulang. Selama itu, event <<TreeviewSelect>>
      * yang dipicu Tk sendiri (karena baris dihapus/disisipkan) DIABAIKAN —
      * dulu event itu menimpa pilihan pengguna sehingga tandanya melompat ke
@@ -433,6 +434,11 @@ static void bangun(struct pk_ui *ui)
     struct penyusun p;
     ps_awal(&p);
 
+    /* Variabel yang dipakai entry/cek. Dideklarasikan lebih dulu supaya
+     * -textvariable tidak membuat variabel baru bertipe salah. */
+    ps_tambah(&p, "set ::cari {};");
+    ps_tambah(&p, "set ::tampil_sistem %d;", ui->app.tampil_sistem);
+
     ps_tambah(&p, "wm title . {KabaTask-C};");
     {
         /* Ikon jendela (taskbar / Alt-Tab). Dulu tidak ada sama sekali, sehingga
@@ -566,12 +572,20 @@ static void bangun(struct pk_ui *ui)
     /* baris cari + sakelar */
     ps_tambah(&p, "ttk::frame .batang.isi.tumpuk.proses.cari -style TFrame;");
     ps_tambah(&p, "pack .batang.isi.tumpuk.proses.cari -fill x -padx 14 -pady {2 6};");
-    ps_tambah(&p, "ttk::entry .batang.isi.tumpuk.proses.cari.e -width 32;");
+    /* -textvariable WAJIB. Dulu entry ini tidak punya -textvariable, sehingga
+     * $::cari yang dibaca kabatask_saring tidak pernah terisi: kotak cari bisa
+     * diketik tetapi tidak menyaring apa pun (keluhan "bagian ini belum
+     * berfungsi"). */
+    ps_tambah(&p, "ttk::entry .batang.isi.tumpuk.proses.cari.e -width 32 "
+                  "-textvariable ::cari;");
+    /* Petunjuk di dalam kotak: label yang ditempel di atas entry, disembunyikan
+     * begitu ada isi atau fokus. */
     ps_tambah(&p, "ttk::label .batang.isi.tumpuk.proses.cari.eh -text {%s} -style Dim.TLabel;", T_cari[n]);
     ps_tambah(&p, "place .batang.isi.tumpuk.proses.cari.eh -in .batang.isi.tumpuk.proses.cari.e -x 6 -rely 0.5 -anchor w;");
-    ps_tambah(&p, "bind .batang.isi.tumpuk.proses.cari.e <FocusIn>  {.batang.isi.tumpuk.proses.cari.eh configure -text {}};");
-    ps_tambah(&p, "bind .batang.isi.tumpuk.proses.cari.e <FocusOut> {if {$::cari eq {}} "
-                  "{.batang.isi.tumpuk.proses.cari.eh configure -text {%s}}};", T_cari[n]);
+    ps_tambah(&p, "bind .batang.isi.tumpuk.proses.cari.e <FocusIn>  "
+                  "{.batang.isi.tumpuk.proses.cari.eh configure -text {}};");
+    ps_tambah(&p, "bind .batang.isi.tumpuk.proses.cari.e <FocusOut> "
+                  "{if {$::cari eq {}} {.batang.isi.tumpuk.proses.cari.eh configure -text {%s}}};", T_cari[n]);
     ps_tambah(&p, "pack .batang.isi.tumpuk.proses.cari.e -side left -ipady 3;");
     ps_tambah(&p, "ttk::checkbutton .batang.isi.tumpuk.proses.cari.c -text {%s} -variable ::tampil_sistem "
                   "-command {kabatask_sistem};", T_sistem[n]);
@@ -905,8 +919,10 @@ static void gambar_kartu(struct pk_ui *ui)
     /* bilah status */
     ps_tambah(&p, ".status.kiri configure -text [format {%s} %d %d %.0f %.0f];",
               T_ringkas[a->bahasa], a->nprocs, a->ngrup, a->cpu_sistem, mem_pct);
-    ps_tambah(&p, ".status.kanan configure -text \"CPU %dx · %.1f GB RAM\";",
-              a->sys.ncpu, a->sys.mem_total_kb / 1048576.0);
+    /* Bilah status kanan diisi di gambar_tabel(), SESUDAH jumlah hasil
+     * pencarian diketahui. (Dulu diisi di sini — sebelum tabel digambar —
+     * sehingga pesan "N cocok" memakai nilai detak sebelumnya dan tidak pernah
+     * terlihat saat pencarian baru diketik.) */
 
     ps_jalan(ui->interp, &p);
 }
@@ -1861,6 +1877,31 @@ static void gambar(struct pk_ui *ui)
     }
     if (baris_pilih >= 0)
         ui->pilihan_hilang = 0;
+    ui->hasil_cari = baris;     /* dipakai bilah status saat ada pencarian */
+
+    /* Bilah status kanan: CPU/RAM, ditambah jumlah hasil bila sedang mencari.
+     * Ditulis di sini karena hanya di sini angka hasil pencarian sudah pasti. */
+    {
+        struct penyusun ps;
+        char teks[260];
+        /* Teks disusun UTUH di C, lalu dikirim dengan kurung kurawal. Dulu
+         * pesannya disusun di dalam format Tcl dengan tanda kutip, dan kutip
+         * bersarang itu memutus perintahnya — catch menelannya, sehingga bilah
+         * status tidak pernah berubah. */
+        if (a->cari[0])
+            snprintf(teks, sizeof teks, "CPU %dx · %.1f GB RAM · %s %s: %d %s",
+                     a->sys.ncpu, a->sys.mem_total_kb / 1048576.0,
+                     a->bahasa ? "filter" : "cari", a->cari, baris,
+                     a->bahasa ? "match" : "cocok");
+        else
+            snprintf(teks, sizeof teks, "CPU %dx · %.1f GB RAM",
+                     a->sys.ncpu, a->sys.mem_total_kb / 1048576.0);
+        char aman[520];
+        tk_aman(teks, aman, sizeof aman);
+        ps_awal(&ps);
+        ps_tambah(&ps, ".status.kanan configure -text {%s};", aman);
+        ps_jalan(ui->interp, &ps);
+    }
     ui->sedang_menggambar = 0;
 
     if (ui->pid_terpilih > 1 || ui->nama_terpilih[0])
@@ -1914,8 +1955,21 @@ static int cmd_saring(ClientData cd, Tcl_Interp *i, int argc, const char *argv[]
 {
     struct pk_ui *ui = cd;
     (void)argc; (void)argv;
-    const char *isi = Tcl_GetVar(i, "cari", TCL_GLOBAL_ONLY);
-    snprintf(ui->app.cari, sizeof ui->app.cari, "%s", isi ? isi : "");
+    /* Salin ke buffer MILIK KITA lebih dulu: nilai dari Tcl_GetVar bisa
+     * berubah/hilang ketika Tcl_Eval berikutnya berjalan (pointer menggantung). */
+    char isi[PK_NAME_MAX];
+    snprintf(isi, sizeof isi, "%s",
+             Tcl_GetVar(i, "cari", TCL_GLOBAL_ONLY) ?: "");
+    /* Jaring pengaman: kalau -textvariable tidak aktif (mis. biner lama masih
+     * terpasang), baca langsung isi entry-nya sehingga pencarian tetap bekerja. */
+    if (!isi[0]) {
+        tk_jalan(i, "catch {set ::cari [.batang.isi.tumpuk.proses.cari.e get]}",
+                 NULL, 0);
+        const char *dari_entry = Tcl_GetVar(i, "cari", TCL_GLOBAL_ONLY);
+        if (dari_entry && dari_entry[0])
+            snprintf(isi, sizeof isi, "%s", dari_entry);
+    }
+    snprintf(ui->app.cari, sizeof ui->app.cari, "%s", isi);
     gambar(ui);
     return TCL_OK;
 }
@@ -2281,7 +2335,20 @@ void pk_ui_init(struct pk_ui **keluar, Tcl_Interp *interp)
     pasang_gaya(interp);
     bangun(ui);
     tampilkan_halaman(ui, 0, 0);
-    tk_wajib(interp, "bind .batang.isi.tumpuk.proses.cari.e <KeyRelease> {kabatask_saring};");
+    /* Kunci kotak cari ke fungsi penyaring.
+     *
+     * Dulu hanya <KeyRelease>. Dua akibatnya:
+     *   1. mengetik dengan HURUF BESAR (Shift) tidak menyaring, karena event
+     *      KeyRelease untuk Shift dilepas lebih dulu;
+     *   2. klik kanan → Tempel, hapus lewat menu, dan XTEST (uji otomatis)
+     *      tidak memicu KeyRelease sama sekali.
+     * Variabel ::cari kini dipantau langsung, jadi apa pun cara isinya berubah,
+     * tabel ikut menyaring. KeyRelease dibuang supaya tidak menyaring dua kali. */
+    tk_wajib(interp,
+             "trace add variable ::cari write {kabatask_saring};");
+    tk_wajib(interp,
+             "bind .batang.isi.tumpuk.proses.cari.e <Escape> "
+             "{set ::cari {}; .batang.isi.tumpuk.proses.cari.e delete 0 end};");
 
     /* versi di halaman Tentang */
     char skrip[256];
