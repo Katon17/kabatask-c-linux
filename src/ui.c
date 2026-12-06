@@ -593,7 +593,14 @@ static void bangun(struct pk_ui *ui)
     ps_tambah(&p, "set ::teks_petunjuk {%s};", T_cari[n]);
     ps_tambah(&p, "ttk::label .batang.isi.tumpuk.proses.cari.eh -text {%s} -style Dim.TLabel;", T_cari[n]);
     ps_tambah(&p, "place .batang.isi.tumpuk.proses.cari.eh -in .batang.isi.tumpuk.proses.cari.e -x 6 -rely 0.5 -anchor w;");
-    ps_tambah(&p, "proc kabatask_petunjuk {} {"
+    /* Perhatikan tanda tangannya: {args}. Prosedur ini dipakai sebagai callback
+     * trace variabel, dan Tcl memanggil callback trace dengan TIGA argumen
+     * (nama variabel, indeks, operasi). Versi pertama dideklarasikan kosong
+     * `{}`, sehingga setiap perubahan ::cari gagal dengan
+     *     Error: can't set "::cari": wrong # args: should be "kabatask_petunjuk"
+     * dan dialog galat Tk muncul di layar. Dengan {args}, panggilan dari trace
+     * maupun dari kode kita (tanpa argumen) sama-sama sah. */
+    ps_tambah(&p, "proc kabatask_petunjuk {args} {"
                   "  if {$::cari ne {}} {set ::tampil_petunjuk 0}"
                   "  elseif {[focus] eq {.batang.isi.tumpuk.proses.cari.e}} {set ::tampil_petunjuk 0}"
                   "  else {set ::tampil_petunjuk 1};"
@@ -2023,6 +2030,36 @@ static int cmd_saring(ClientData cd, Tcl_Interp *i, int argc, const char *argv[]
     return TCL_OK;
 }
 
+/* bgerror — pengganti dialog "Application Error" bawaan Tk.
+ *
+ * Pesan ditulis di bilah status supaya pengguna tetap melihat masalahnya,
+ * tetapi aplikasi tidak terblokir. Tidak memakai tk_messageBox. */
+static int cmd_bgerror(ClientData cd, Tcl_Interp *i, int argc, const char *argv[])
+{
+    struct pk_ui *ui = cd;
+    (void)i;
+    /* argv[0] adalah nama perintahnya sendiri ("bgerror"); pesannya di argv[1].
+     * Kesalahan ini sempat tertangkap uji: bilah status menulis
+     * "Galat skrip: bgerror" alih-alih isi galatnya. */
+    const char *pesan = argc > 1 && argv[1] && argv[1][0] ? argv[1] : "galat Tcl";
+    /* ambil baris pertama saja; sisanya biasanya jejak tumpukan */
+    char satu[200];
+    size_t k = 0;
+    for (const char *c = pesan; *c && *c != '\n' && k < sizeof satu - 1; c++)
+        satu[k++] = *c;
+    satu[k] = '\0';
+
+    char teks[280];
+    snprintf(teks, sizeof teks, ui->app.bahasa ? "Script error: %s" : "Galat skrip: %s",
+             satu);
+    char aman[600];
+    tk_aman(teks, aman, sizeof aman);
+    char jalan[700];
+    snprintf(jalan, sizeof jalan, "catch {.status.kanan configure -text {%s}}", aman);
+    tk_jalan(ui->interp, jalan, NULL, 0);
+    return TCL_OK;
+}
+
 /* kabatask_info_mem — dipanggil saat kepala kolom "Memori (PSS)" diklik.
  *
  * PSS dibaca bergiliran tiap detak (supaya ringan), jadi bisa ada baris yang
@@ -2425,6 +2462,17 @@ void pk_ui_init(struct pk_ui **keluar, Tcl_Interp *interp)
     Tcl_CreateCommand(interp, "kabatask_info_mem", cmd_info_mem, ui, NULL);
 
     pasang_gaya(interp);
+
+    /* Galat Tcl jangan berubah menjadi dialog.
+     *
+     * Secara bawaan Tk memunculkan kotak "Application Error" untuk setiap galat
+     * latar (mis. callback trace yang salah jumlah argumen), dan kotak itu
+     * MEMBEKUKAN aplikasi sampai diklik. Satu salah ketik di skrip Tcl tidak
+     * boleh membuat task manager tidak bisa dipakai. Karena itu galat
+     * dilaporkan ke bilah status, bukan ke dialog — sama seperti pesan lain di
+     * panel ini. */
+    Tcl_CreateCommand(interp, "bgerror", cmd_bgerror, ui, NULL);
+
     bangun(ui);
     tampilkan_halaman(ui, 0, 0);
     /* Kunci kotak cari ke fungsi penyaring.
@@ -2437,7 +2485,11 @@ void pk_ui_init(struct pk_ui **keluar, Tcl_Interp *interp)
      * Variabel ::cari kini dipantau langsung, jadi apa pun cara isinya berubah,
      * tabel ikut menyaring. KeyRelease dibuang supaya tidak menyaring dua kali. */
     tk_wajib(interp,
-             "trace add variable ::cari write {kabatask_saring; kabatask_petunjuk};");
+             /* HANYA kabatask_saring. kabatask_petunjuk TIDAK dipanggil di sini:
+              * saat trace berjalan, widget entry belum disegarkan Tk, sehingga
+              * keadaan "ada isi / tidak" belum bisa dipercaya. Petunjuk
+              * diselaraskan di gambar(), sesudah penyaringan selesai. */
+             "trace add variable ::cari write {kabatask_saring};");
     tk_wajib(interp,
              /* Widget dikosongkan juga: karena Tk mengirim trace lebih dulu,
               * menghapus isi widget SESUDAH set adalah urutan yang benar. */

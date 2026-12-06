@@ -8,6 +8,44 @@ versi memakai penomoran `1.0.0-mN` selama masih tahap penyesuaian.
 > releases are summarised in English at the end of
 > [`README.en.md`](README.en.md#version-history).
 
+## [1.0.0-m25] — 2026-11-27
+
+### Diperbaiki
+- **Dialog "Application Error" setiap kali kotak cari diubah.**
+
+  ```
+  Error: can't set "::cari": wrong # args: should be "kabatask_petunjuk"
+  ```
+
+  `kabatask_petunjuk` dideklarasikan `proc kabatask_petunjuk {}`, lalu dipasang
+  sebagai callback `trace add variable ::cari write`. Tcl memanggil callback
+  trace dengan **tiga** argumen (nama variabel, indeks, operasi), jadi setiap
+  perubahan `::cari` — termasuk yang datang dari kotak cari itu sendiri —
+  berakhir dengan galat. Tk lalu memunculkan kotak galat modal yang membekukan
+  aplikasi sampai diklik.
+
+  Dua perbaikan:
+  1. Prosedurnya sekarang `proc kabatask_petunjuk {args}`, jadi sah dipanggil
+     dengan tiga argumen (dari trace) maupun tanpa argumen (dari kode).
+  2. Trace hanya memanggil `kabatask_saring`. Petunjuk diselaraskan di
+     `gambar()`, sesudah penyaringan — saat trace berjalan, widget entry belum
+     disegarkan Tk sehingga keadaan "ada isi / tidak" belum bisa dipercaya.
+
+- **Galat latar tidak lagi menjadi dialog.** Tk memasang `bgerror` bawaan yang
+  memunculkan kotak modal untuk setiap galat latar. Sekarang diganti handler
+  sendiri yang menulis baris pertama galat ke bilah status
+  (`Galat skrip: …`). Satu salah ketik di skrip tidak boleh membuat task manager
+  tidak bisa dipakai; panel ini juga tidak memakai `tk_messageBox`.
+
+### Uji
+- Uji antarmuka menirukan panggilan trace yang sebenarnya:
+  `kabatask_petunjuk ::cari {} write` dan `… read` harus berhasil, dan
+  `set ::cari …` tidak boleh menghasilkan galat.
+- Uji `bgerror`: pesan muncul di bilah status, dialog tidak.
+- Kesalahan pada versi pertama handler ini juga tertangkap uji: `argv[0]` adalah
+  nama perintah (`bgerror`), bukan pesannya — bilah status sempat menulis
+  "Galat skrip: bgerror". Sekarang memakai `argv[1]`.
+
 ## [1.0.0-m24] — 2026-11-27
 
 ### Diubah

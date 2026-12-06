@@ -724,6 +724,37 @@ int main(void)
         periksa("isi kotak berubah tanpa fokus: petunjuk disembunyikan",
                 isi_tanpa_fokus[0] == '\0', catatan);
 
+        /* Callback trace variabel dipanggil Tcl dengan TIGA argumen. Versi
+         * pertama kabatask_petunjuk dideklarasikan `{}` sehingga setiap
+         * perubahan ::cari gagal ("wrong # args") dan dialog galat Tk muncul
+         * di layar pengguna. Uji ini menirukan panggilan trace yang sebenarnya,
+         * jadi kesalahan seperti itu tidak bisa lolos lagi. */
+        {
+            static const char *opsi[] = {"write", "write", "read"};
+            int rc1 = Tcl_Eval(i, "set ::cari trace1");
+            int rc2 = Tcl_Eval(i, "kabatask_petunjuk ::cari {} write");
+            int rc3 = Tcl_Eval(i, "kabatask_petunjuk ::cari {} read");
+            snprintf(catatan, sizeof catatan,
+                     "set=%d trace(write)=%d trace(read)=%d (%s)%s%s",
+                     rc1, rc2, rc3, Tcl_GetStringResult(i),
+                     opsi[0] ? "" : "", opsi[0]);
+            periksa("perubahan ::cari tidak menghasilkan galat Tcl", rc1 == TCL_OK, catatan);
+            periksa("kabatask_petunjuk sah dipanggil sebagai callback trace (3 argumen)",
+                    rc2 == TCL_OK && rc3 == TCL_OK, catatan);
+        }
+
+        /* Galat latar (bgerror) tidak boleh memunculkan dialog yang membekukan
+         * aplikasi; pesannya harus muncul di bilah status. */
+        {
+            int rc = Tcl_Eval(i, "bgerror {uji: galat buatan\njejak tumpukan di sini}");
+            const char *st = teks(i, ".status.kanan cget -text");
+            snprintf(catatan, sizeof catatan, "rc=%d status=[%s]", rc, st);
+            periksa("galat latar dilaporkan di bilah status, bukan dialog",
+                    rc == TCL_OK && strstr(st, "Galat skrip") != NULL &&
+                    strstr(st, "uji: galat buatan") != NULL &&
+                    strstr(st, "jejak tumpukan") == NULL, catatan);
+        }
+
         /* Dikosongkan lagi: petunjuk kembali. */
         Tcl_Eval(i, "set ::cari {}");
         Tcl_Eval(i, "kabatask_petunjuk");

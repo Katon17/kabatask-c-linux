@@ -14,7 +14,7 @@ graphs.
 
 | | |
 |---|---|
-| **Version** | `1.0.0-m24` |
+| **Version** | `1.0.0-m25` |
 | **License** | MIT |
 | **Language** | C11 (no third-party libraries) |
 | **Runtime dependencies** | `libc6`, `libfreetype6`, `libfontconfig1`, `libx11-6` — that's all |
@@ -44,12 +44,12 @@ graphs.
 
 ## Install
 
-Download `kabatask-c_1.0.0-m24_amd64.deb` from the
+Download `kabatask-c_1.0.0-m25_amd64.deb` from the
 [Releases](https://github.com/Katon17/kabatask-c/releases) page, then **double
 click** it (GDebi) or:
 
 ```bash
-sudo apt install ./kabatask-c_1.0.0-m24_amd64.deb
+sudo apt install ./kabatask-c_1.0.0-m25_amd64.deb
 ```
 
 Check it:
@@ -445,7 +445,7 @@ The package is incomplete — `/usr/lib/kabatask-c/skrip.tar.gz` is missing.
 Reinstall:
 
 ```bash
-sudo apt install --reinstall ./kabatask-c_1.0.0-m24_amd64.deb
+sudo apt install --reinstall ./kabatask-c_1.0.0-m25_amd64.deb
 ```
 </details>
 
@@ -478,11 +478,12 @@ Support development: [Saweria](https://saweria.co/kabako) · [Ko-fi](https://ko-
 
 ## Version history
 
-The full m1 → m24 table is in [CHANGELOG.md](CHANGELOG.md) (Indonesian). The last
+The full m1 → m25 table is in [CHANGELOG.md](CHANGELOG.md) (Indonesian). The last
 three:
 
 | Version | Summary |
 | ------- | --- |
+| `1.0.0-m25` | **The "Application Error" dialog while typing in the search box is gone.** `proc kabatask_petunjuk {}` took no arguments, yet Tcl calls `trace variable` callbacks with three — so every change to `::cari` failed with `wrong # args` and Tk raised a modal error box that froze the app. The procedure is now `{args}` and is no longer invoked from the trace (the renderer calls it). Background errors no longer become dialogs at all: a `bgerror` handler writes them to the status bar, so a script typo can never lock the app. |
 | `1.0.0-m24` | **The Memory column now uses PSS instead of RSS.** RSS counts every shared library page (libc, libX11, GTK) in full for every process that maps it — four processes sharing a 2 MB libc report 8 MB while only 2 MB of RAM is used. PSS splits shared pages across their users, so the memory column summed over all processes equals RAM actually used. Measured here: 4 Python processes → RSS 55.9 MB vs PSS 37.3 MB, meaning **18.6 MB (33%) used to be double-counted**. PSS is read round-robin (48 processes per tick, kept between ticks so the number does not flicker), so the app stays light; clicking the column header recomputes the whole table at once. Also fixed: the "Cari nama atau PID" placeholder no longer covers the text you type. |
 | `1.0.0-m23` | **The search box finally filters.** The entry had no `-textvariable`, so `$::cari` (which the filter reads) was never filled — you could type into it with no effect. It is now bound to `::cari` through a `trace`, so typing, pasting, deleting and capitals all filter (before, only `<KeyRelease>` did). The status bar reports the number of matches (`· cari sys: 4 cocok`), so a search with no results is obvious, and **Esc** clears the box. The old test was fixed too: it set `::cari` directly and therefore passed while the box was broken — it now types into the entry. |
 | `1.0.0-m22` | **The selected row no longer loses its highlight on heavy rows.** The report "the blue mark disappears, usually when usage is above 1 GB" was not about the number itself: a row such as `firefox-bin (83112)` becomes `firefox-bin (3 processes)` when the group member count changes, and the old matching relied on the PID inside that text. The selection is now stored as **group name + PID**, dropped only after four consecutive ticks without a match, and **End task** looks the group up by name — it used to use a row index that changes every tick and could end up pointing at a different process. Two new tests: the mark survives 6/6 redraws, and a grouped row stays selectable. |
