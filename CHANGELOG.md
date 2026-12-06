@@ -3,6 +3,11 @@
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/id/1.1.0/);
 versi memakai penomoran `1.0.0-mN` selama masih tahap penyesuaian.
 
+> **English note** · This changelog is written in Indonesian. Every entry
+> describes a real defect with its symptom and the fix; the three most recent
+> releases are summarised in English at the end of
+> [`README.en.md`](README.en.md#version-history).
+
 ## [1.0.0-m22] — 2026-11-27
 
 ### Diperbaiki

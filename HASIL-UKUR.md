@@ -1,5 +1,12 @@
 # KabaTask-C — bukti konsep bahasa C
 
+> **English summary** · This file documents the real measurements comparing the
+> Python version of KabaTask with the C version: RSS, start-up time, per-process
+> `/proc` read time, and how the numbers were obtained. Both versions were
+> measured on the same machine with an identical UI (`ttk::treeview`, 200 rows).
+> Written in Indonesian; read [`README.en.md`](README.en.md) for the English
+> overview.
+
 > **Tambahan M3 (tata letak ala Windows 11, sidebar + 3 halaman):** RSS **12,1–12,2 MiB**,
 > bangun UI + sampel awal **53–63 ms**. Tambahan ±0,5 MiB dibanding M2 berasal dari
 > sidebar, kartu ringkasan, kanvas grafik, dan halaman Tentang. glibc tetap **2.35**.
