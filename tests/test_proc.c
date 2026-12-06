@@ -169,6 +169,61 @@ static void tes_scan(void)
         total_rss += arr[i].rss;
     PERIKSA(total_rss > 0, "total RSS = %.1f MiB", total_rss / 1048576.0);
     free(arr);
+
+    /* --- PSS: dibaca bergiliran, dan jumlahnya tidak melebihi RSS --- */
+    printf("\nPSS (memori bersama dibagi ke tiap proses):\n");
+    pk_set_pss_per_detak(48);
+    PERIKSA(pk_pss_per_detak() == 48, "anggaran PSS per detak = 48");
+
+    struct pk_proc *a2 = calloc(PK_MAX_PROSES, sizeof *a2);
+    if (!a2) {
+        PERIKSA(0, "calloc gagal");
+        return;
+    }
+    int n2 = pk_scan(a2, PK_MAX_PROSES, &sys);
+    int punya_pss = 0;
+    for (int i = 0; i < n2; i++) {
+        if (!a2[i].pss)
+            continue;
+        punya_pss++;
+        PERIKSA(a2[i].pss <= a2[i].rss,
+                "pid %d: PSS (%llu) <= RSS (%llu)",
+                (int)a2[i].pid, a2[i].pss, a2[i].rss);
+        PERIKSA(a2[i].mem_pct >= 0.0 && a2[i].mem_pct <= 100.0,
+                "pid %d: mem_pct masuk akal (%.4f%%)", (int)a2[i].pid, a2[i].mem_pct);
+    }
+    PERIKSA(punya_pss > 0, "%d proses punya PSS pada satu detak", punya_pss);
+
+    /* Anggaran harus dihormati: jangan pernah membaca lebih banyak dari itu. */
+    PERIKSA(punya_pss <= 48 && punya_pss <= n2,
+            "pembacaan PSS dibatasi anggaran (%d <= 48)", punya_pss);
+
+    /* Berjalan bergiliran: detak berikutnya harus mengenai proses lain.
+     * Tanpa ini, proses di ujung daftar tidak pernah diperbarui. */
+    struct pk_proc *a3 = calloc(PK_MAX_PROSES, sizeof *a3);
+    int n3 = pk_scan(a3, PK_MAX_PROSES, &sys);
+    int sama = 1;
+    if (n2 == n3) {
+        for (int i = 0; i < n2; i++)
+            if ((a2[i].pss != 0) != (a3[i].pss != 0))
+                sama = 0;
+    } else {
+        sama = 0;
+    }
+    if (n2 > 96)      /* butuh lebih dari satu "putaran" untuk terlihat */
+        PERIKSA(!sama, "detak kedua membaca proses yang BERBEDA (bergiliran)");
+    else
+        printf("  (lewati uji bergiliran: hanya %d proses)\n", n2);
+    free(a2);
+
+    /* pk_pss_penuh: seluruh tabel terbaca, dan hanya proses yang boleh
+     * dibaca kernel yang mengisi PSS (sisanya 0 -> UI jatuh ke RSS). */
+    int dapat = pk_pss_penuh(a3, n3);
+    PERIKSA(dapat <= n3, "pk_pss_penuh melaporkan %d dari %d proses", dapat, n3);
+    for (int i = 0; i < n3; i++)
+        if (a3[i].pss)
+            PERIKSA(a3[i].pss <= a3[i].rss, "PSS penuh pid %d <= RSS", (int)a3[i].pid);
+    free(a3);
 }
 
 /* ---- 6. nama proses aneh ---- */

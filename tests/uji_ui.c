@@ -17,8 +17,96 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/wait.h>
+#include <sys/mman.h>
+#include <sys/prctl.h>
+#include <fcntl.h>
 
 static int gagal = 0;
+
+/* Proses anak uji PSS.
+ *
+ * Kita butuh proses yang (a) milik pengguna yang sama sehingga
+ * /proc/<pid>/smaps_rollup boleh dibaca, dan (b) jumlah PSS-nya bisa
+ * diramalkan. Caranya: proses ini memetakan berkas 8 MB dengan MAP_SHARED,
+ * lalu induknya (uji ini) memetakan berkas yang SAMA. Menurut definisi PSS,
+ * halaman bersama seperti itu dibagi dua — jadi:
+ *
+ *      RSS anak  = ±8 MB + beberapa ratus KB (pustaka privat proses)
+ *      PSS anak  = ±4 MB + beberapa ratus KB
+ *
+ * Itu membuat uji bisa membuktikan kolom Memori memakai PSS, bukan RSS,
+ * tanpa bergantung pada pustaka bersama mana pun di mesin penguji.
+ *
+ * Anak mengumumkan "siap" lewat pipa supaya induk tidak perlu menebak waktu.
+ */
+static pid_t jalankan_anak_pss(int *fd_siap, void **peta_induk, size_t *ukuran)
+{
+    *fd_siap = -1;
+    *peta_induk = NULL;
+    *ukuran = 0;
+
+    const size_t UKURAN = 8u * 1024u * 1024u;
+    char jalur[] = "/tmp/kabatask-pss-XXXXXX";
+    int fd = mkstemp(jalur);
+    if (fd < 0)
+        return -1;
+    unlink(jalur);                      /* tetap hidup selama masih dipetakan */
+    if (ftruncate(fd, (off_t)UKURAN) != 0) {
+        close(fd);
+        return -1;
+    }
+
+    /* Pemetaan milik induk: separuh halaman bersama menjadi milik induk. */
+    void *milik_induk = mmap(NULL, UKURAN, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (milik_induk == MAP_FAILED) {
+        close(fd);
+        return -1;
+    }
+    memset(milik_induk, 0xA5, UKURAN);  /* pastikan halaman benar-benar hadir */
+
+    int pipa[2];
+    if (pipe(pipa) != 0) {
+        munmap(milik_induk, UKURAN);
+        close(fd);
+        return -1;
+    }
+
+    pid_t anak = fork();
+    if (anak < 0) {
+        munmap(milik_induk, UKURAN);
+        close(fd);
+        close(pipa[0]);
+        close(pipa[1]);
+        return -1;
+    }
+
+    if (anak == 0) {
+        close(pipa[0]);
+        /* nama unik supaya tidak menyatu dengan grup proses lain di tabel */
+        prctl(PR_SET_NAME, "ujipss", 0, 0, 0);
+        void *p = mmap(NULL, UKURAN, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if (p == MAP_FAILED)
+            _exit(1);
+        for (size_t k = 0; k < UKURAN; k += 4096)
+            ((volatile char *)p)[k] = 0x11;   /* halaman benar-benar di RAM */
+        if (write(pipa[1], "s", 1) != 1)
+            _exit(1);
+        close(pipa[1]);
+        struct timespec lama = {60, 0};
+        nanosleep(&lama, NULL);
+        _exit(0);
+    }
+
+    close(pipa[1]);
+    close(fd);
+    *fd_siap = pipa[0];
+    *peta_induk = milik_induk;
+    *ukuran = UKURAN;
+    return anak;
+}
+
+
 
 static void periksa(const char *nama, int syarat, const char *catatan)
 {
@@ -607,6 +695,267 @@ int main(void)
             periksa("tanda dilepas otomatis setelah prosesnya berakhir",
                     teks(i, ".batang.isi.tumpuk.proses.bingkai.t selection")[0] == '\0',
                     catatan);
+        }
+    }
+
+    /* ---- petunjuk di dalam kotak cari tidak boleh menutupi isinya ----
+     *
+     * Dulu petunjuk hanya disembunyikan oleh <FocusIn>. Kalau isi kotak
+     * berubah tanpa fokus (Escape, set ::cari, jendela tanpa WM), label
+     * petunjuk tetap menutupi entry sehingga teksnya tidak terlihat. */
+    {
+        printf("\nPetunjuk kotak cari:\n");
+        Tcl_Eval(i, ".batang.isi.tumpuk.proses.cari.e delete 0 end");
+        Tcl_Eval(i, "set ::cari {}");
+        Tcl_Eval(i, "focus -force .batang.isi.tumpuk.proses.bingkai.t");
+        Tcl_Eval(i, "kabatask_petunjuk");
+        const char *kosong = teks(i, ".batang.isi.tumpuk.proses.cari.eh cget -text");
+        snprintf(catatan, sizeof catatan, "petunjuk=[%s]", kosong);
+        periksa("kotak kosong & tanpa fokus: petunjuk tampil",
+                kosong[0] != '\0', catatan);
+
+        /* Isi diubah TANPA memfokuskan entry — inilah kasus yang dulu rusak. */
+        Tcl_Eval(i, "set ::cari python");
+        Tcl_Eval(i, "kabatask_petunjuk");
+        const char *isi_tanpa_fokus = teks(i, ".batang.isi.tumpuk.proses.cari.eh cget -text");
+        const char *isi_entry = teks(i, ".batang.isi.tumpuk.proses.cari.e get");
+        snprintf(catatan, sizeof catatan, "petunjuk=[%s] entry=[%s]",
+                 isi_tanpa_fokus, isi_entry);
+        periksa("isi kotak berubah tanpa fokus: petunjuk disembunyikan",
+                isi_tanpa_fokus[0] == '\0', catatan);
+
+        /* Dikosongkan lagi: petunjuk kembali. */
+        Tcl_Eval(i, "set ::cari {}");
+        Tcl_Eval(i, "kabatask_petunjuk");
+        snprintf(catatan, sizeof catatan, "petunjuk=[%s]",
+                 teks(i, ".batang.isi.tumpuk.proses.cari.eh cget -text"));
+        periksa("kotak dikosongkan: petunjuk kembali tampil",
+                teks(i, ".batang.isi.tumpuk.proses.cari.eh cget -text")[0] != '\0',
+                catatan);
+
+        Tcl_Eval(i, "kabatask_saring");
+        Tcl_Eval(i, "update");
+    }
+
+    /* ---- kolom Memori memakai PSS, bukan RSS ----
+     *
+     * Ini yang membedakan KabaTask dari ps/top: halaman pustaka bersama dibagi
+     * ke setiap proses yang memetakannya, jadi jumlah kolom memori tidak
+     * menghitung libc/libX11 berkali-kali. Yang diuji di sini BUKAN rumusnya
+     * (itu di test_proc), melainkan kenyataan bahwa angkanya benar-benar
+     * berasal dari PSS yang dibaca dari /proc/<pid>/smaps_rollup. */
+    {
+        printf("\nKolom memori (PSS):\n");
+        /* Proses anak milik pengguna yang sama: satu-satunya proses yang
+         * /proc/<pid>/smaps_rollup-nya PASTI boleh dibaca. Tanpa ini uji
+         * pembandingan angka selalu terlewati di mesin yang proses lainnya
+         * milik root (sandbox, kontainer). */
+        int pipa_siap = -1;
+        void *peta_induk = NULL;
+        size_t ukuran_peta = 0;
+        pid_t anak_pss = jalankan_anak_pss(&pipa_siap, &peta_induk, &ukuran_peta);
+        if (pipa_siap >= 0) {
+            char tanda = 0;
+            if (read(pipa_siap, &tanda, 1) != 1)
+                printf("  (anak PSS tidak mengirim tanda siap)\n");
+            close(pipa_siap);
+        }
+        printf("  anak PSS: pid=%d %s\n", (int)anak_pss,
+               anak_pss > 0 ? "hidup" : "GAGAL DIJALANKAN");
+        struct timespec tunda = {0, 300 * 1000 * 1000L};
+        nanosleep(&tunda, NULL);
+
+        pk_ui_detak(ui);
+        Tcl_Eval(i, "update");
+
+        /* 1. Kepala kolom menyebut dasarnya, supaya tidak disangka RSS. */
+        const char *judul = teks(i, ".batang.isi.tumpuk.proses.bingkai.t "
+                                    "heading mem -text");
+        snprintf(catatan, sizeof catatan, "heading=%s", judul);
+        periksa("kepala kolom menyebut PSS", strstr(judul, "PSS") != NULL, catatan);
+
+        /* 2. Klik kepala kolom memicu penghitungan PSS penuh (tanpa dialog).
+         *    Anak PSS harus sudah tercatat di tabel & PSS-nya terbaca. */
+        int err = Tcl_Eval(i, "kabatask_info_mem");
+        snprintf(catatan, sizeof catatan, "rc=%d %s", err, Tcl_GetStringResult(i));
+        periksa("kepala kolom bisa diklik (kabatask_info_mem jalan)",
+                err == TCL_OK, catatan);
+        const char *status_mem = teks(i, ".status.kanan cget -text");
+        snprintf(catatan, sizeof catatan, "status=[%s]", status_mem);
+        periksa("bilah status menjelaskan dasar angka memori",
+                strstr(status_mem, "PSS") != NULL, catatan);
+
+        /* 3. Angka yang tampil di kolom harus PSS, bukan RSS.
+         *
+         * Jangan memilih baris pertama yang teksnya memuat "(<angka>)" — teks
+         * seperti "Socket Process (3 proses)" bukan PID. Yang dipakai: baris
+         * yang PID-nya benar-benar ada di /proc DAN namanya cocok dengan
+         * /proc/<pid>/comm, sama seperti pemeriksaan PID di atas. */
+        int pid2 = 0;
+        {
+            int jumlah = angka(i, "llength [.batang.isi.tumpuk.proses.bingkai.t children {}]");
+            /* Semua baris disisir: baris anak uji ada di urutan bawah (CPU 0),
+             * jadi berhenti pada baris pertama yang cocok akan melewatkannya. */
+            for (int k = 0; k < jumlah; k++) {
+                char skrip[300];
+                snprintf(skrip, sizeof skrip,
+                         ".batang.isi.tumpuk.proses.bingkai.t item [lindex "
+                         "[.batang.isi.tumpuk.proses.bingkai.t children {}] %d] -text", k);
+                Tcl_Eval(i, skrip);
+                const char *isi = Tcl_GetStringResult(i);
+                const char *buka = strrchr(isi, '(');
+                if (!buka)
+                    continue;
+                int calon = atoi(buka + 1);
+                if (calon <= 1)
+                    continue;
+                char jalur[64], comm[64] = {0};
+                snprintf(jalur, sizeof jalur, "/proc/%d/comm", calon);
+                FILE *fc = fopen(jalur, "r");
+                if (!fc)
+                    continue;
+                if (fgets(comm, sizeof comm, fc)) {
+                    size_t np = strlen(comm);
+                    while (np > 0 && (comm[np-1] == '\n' || comm[np-1] == '\r'))
+                        comm[--np] = '\0';
+                }
+                fclose(fc);
+                /* nama baris = teks sebelum " (" — spasi sebelum kurung dibuang */
+                size_t panjang_nama = (size_t)(buka - isi);
+                while (panjang_nama > 0 && isi[panjang_nama - 1] == ' ')
+                    panjang_nama--;
+                if (panjang_nama != strlen(comm) || strncmp(isi, comm, panjang_nama) != 0)
+                    continue;
+                /* utamakan proses anak uji ini */
+                if (calon == (int)anak_pss) {
+                    pid2 = calon;
+                    break;
+                }
+                if (pid2 == 0)
+                    pid2 = calon;
+            }
+        }
+        if (pid2 > 0) {
+            unsigned long long pss = pk_read_pss(pid2);
+            unsigned long long rss = 0;
+            struct pk_proc pp;
+            if (pk_read_proc(pid2, &pp) == 0)
+                rss = pp.rss;
+            char skrip[400];
+            snprintf(skrip, sizeof skrip,
+                     ".batang.isi.tumpuk.proses.bingkai.t set g%d mem", 0);
+            /* cari baris dengan id yang memuat pid ini */
+            const char *mem_teks = "";
+            int jumlah = angka(i, "llength [.batang.isi.tumpuk.proses.bingkai.t children {}]");
+            for (int k = 0; k < jumlah; k++) {
+                char s2[400];
+                snprintf(s2, sizeof s2,
+                         ".batang.isi.tumpuk.proses.bingkai.t item [lindex "
+                         "[.batang.isi.tumpuk.proses.bingkai.t children {}] %d] -text", k);
+                const char *isi = teks(i, s2);
+                const char *buka = strrchr(isi, '(');
+                if (buka && atoi(buka + 1) == pid2) {
+                    snprintf(s2, sizeof s2,
+                             "lindex [.batang.isi.tumpuk.proses.bingkai.t item [lindex "
+                             "[.batang.isi.tumpuk.proses.bingkai.t children {}] %d] "
+                             "-values] 4", k);
+                    mem_teks = teks(i, s2);
+                    break;
+                }
+            }
+            double tabel_mb = atof(mem_teks);
+            /* Nilai kolom PSS harus sama dengan pembacaan langsung; kalau pss
+             * = 0 (proses milik pengguna lain) lewati, karena UI memang jatuh
+             * ke RSS untuk proses itu. */
+            int boleh_banding = 1;
+            if (pss == 0) {
+                printf("  (lewati: /proc/%d/smaps_rollup tidak boleh dibaca)\n", pid2);
+                boleh_banding = 0;
+            }
+            snprintf(catatan, sizeof catatan,
+                     "pid %d: tabel=%.1fM PSS=%.1fM RSS=%.1fM",
+                     pid2, tabel_mb, pss / 1048576.0, rss / 1048576.0);
+            /* tulis ke skrip supaya variabel skrip dipakai (hindari -Wunused) */
+            (void)skrip;
+            /* Toleransi 0.2 MB: angka dibulatkan satu desimal dan prosesnya
+             * masih bergerak di antara dua pembacaan. */
+            double selisih_pss = tabel_mb - pss / 1048576.0;
+            double selisih_rss = tabel_mb - rss / 1048576.0;
+            if (selisih_pss < 0)
+                selisih_pss = -selisih_pss;
+            if (selisih_rss < 0)
+                selisih_rss = -selisih_rss;
+            if (boleh_banding) {
+                periksa("angka kolom Memori = PSS dari /proc/<pid>/smaps_rollup",
+                        selisih_pss < 0.2, catatan);
+                if (rss > pss && (rss - pss) / 1048576.0 > 1.0)
+                    periksa("angka itu bukan RSS (RSS jelas lebih besar)",
+                            selisih_pss < selisih_rss || selisih_pss < 0.2, catatan);
+
+                /* Bukti pembagian: anak uji memetakan 8 MB MAP_SHARED bersama
+                 * induknya, jadi PSS-nya harus di sekitar separuh RSS — bukan
+                 * sama dengan RSS (itu artinya PSS tidak dipakai) dan bukan
+                 * jauh di bawahnya. */
+                if (pid2 == (int)anak_pss && rss > 0) {
+                    double rasio = (double)pss / (double)rss;
+                    snprintf(catatan, sizeof catatan,
+                             "anak uji: PSS/RSS = %.2f (RSS %.1f MB, PSS %.1f MB)",
+                             rasio, rss / 1048576.0, pss / 1048576.0);
+                    periksa("halaman bersama 8 MB dibagi dua (PSS/RSS 0.35..0.8)",
+                            rasio > 0.35 && rasio < 0.80, catatan);
+                }
+            }
+        } else {
+            printf("  (lewati pembandingan angka: tidak ada PID di tabel)\n");
+        }
+
+        /* 4. Angka tidak boleh BERKEDIP antar detak.
+         *
+         * pk_scan membaca PSS bergiliran, jadi ada proses yang pada suatu detak
+         * tidak dibaca dan pss-nya 0. Tanpa simpanan antar-detak, kolom memori
+         * proses itu melompat antara PSS dan RSS (7 MB → 15 MB → 7 MB). */
+        if (pid2 > 0) {
+            unsigned long long pss_acuan = pk_read_pss(pid2);
+            double terbesar = 0, terkecil = 1e18;
+            for (int d = 0; d < 4; d++) {
+                pk_ui_detak(ui);
+                Tcl_Eval(i, "update");
+                int jumlah = angka(i, "llength [.batang.isi.tumpuk.proses.bingkai.t children {}]");
+                for (int k = 0; k < jumlah; k++) {
+                    char s3[300];
+                    snprintf(s3, sizeof s3,
+                             ".batang.isi.tumpuk.proses.bingkai.t item [lindex "
+                             "[.batang.isi.tumpuk.proses.bingkai.t children {}] %d] -text", k);
+                    Tcl_Eval(i, s3);
+                    const char *isi = Tcl_GetStringResult(i);
+                    const char *buka = strrchr(isi, '(');
+                    if (!buka || atoi(buka + 1) != pid2)
+                        continue;
+                    snprintf(s3, sizeof s3,
+                             "lindex [.batang.isi.tumpuk.proses.bingkai.t item [lindex "
+                             "[.batang.isi.tumpuk.proses.bingkai.t children {}] %d] "
+                             "-values] 4", k);
+                    Tcl_Eval(i, s3);
+                    double mb = atof(Tcl_GetStringResult(i));
+                    if (mb > terbesar)
+                        terbesar = mb;
+                    if (mb < terkecil)
+                        terkecil = mb;
+                    break;
+                }
+            }
+            snprintf(catatan, sizeof catatan,
+                     "4 detak: terkecil %.1fM terbesar %.1fM (PSS acuan %.1fM)",
+                     terkecil, terbesar, pss_acuan / 1048576.0);
+            periksa("angka memori tidak berkedip PSS/RSS antar detak",
+                    terbesar - terkecil < 0.6, catatan);
+        }
+
+        if (peta_induk && ukuran_peta)
+            munmap(peta_induk, ukuran_peta);
+        if (anak_pss > 0) {
+            kill(anak_pss, SIGTERM);
+            waitpid(anak_pss, NULL, 0);
         }
     }
 

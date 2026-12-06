@@ -66,6 +66,49 @@ static int grup_untuk(struct pk_app *app, const char *nama,
     return app->ngrup++;
 }
 
+void pk_hitung_ulang_mem(struct pk_app *app)
+{
+    for (int g = 0; g < app->ngrup; g++) {
+        app->grup[g].mem = 0;
+        app->grup[g].mem_rss = 0;
+    }
+    for (int i = 0; i < app->nprocs; i++) {
+        struct pk_proc *p = &app->procs[i];
+        enum pk_kategori kat;
+        const char *nama;
+        if (p->pid == getpid()) {
+            kat = PK_KAT_SENDIRI;
+            nama = "KabaTask-C";
+        } else if (termasuk_sistem(p)) {
+            kat = PK_KAT_SISTEM;
+            nama = p->name;
+        } else {
+            kat = PK_KAT_APLIKASI;
+            nama = p->name;
+        }
+        for (int g = 0; g < app->ngrup; g++) {
+            if (app->grup[g].kategori == kat &&
+                strncmp(app->grup[g].nama, nama, PK_NAME_MAX) == 0) {
+                app->grup[g].mem += p->pss ? p->pss : p->rss;
+                app->grup[g].mem_rss += p->rss;
+                break;
+            }
+        }
+    }
+
+    /* rekap untuk bilah status */
+    app->n_pss_dibaca = 0;
+    app->pss_semua = 0;
+    app->rss_semua = 0;
+    for (int i = 0; i < app->nprocs; i++) {
+        if (app->procs[i].pss) {
+            app->n_pss_dibaca++;
+            app->pss_semua += app->procs[i].pss;
+        }
+        app->rss_semua += app->procs[i].rss;
+    }
+}
+
 /* Urutkan grup menurun berdasarkan CPU */
 static void urutkan_grup(struct pk_app *app)
 {
@@ -148,6 +191,24 @@ int pk_detak(struct pk_app *app)
     app->nprocs = n;
     app->sys = sys;
 
+    /* --- kembalikan PSS yang sudah dibaca pada detak sebelumnya ---
+     *
+     * pk_scan hanya membaca ulang sebagian proses (anggaran PSS per detak).
+     * Proses yang tidak kebagian akan ber-pss = 0, dan tanpa langkah ini kolom
+     * memorinya berkedip: PSS pada satu detak, RSS pada detak berikutnya.
+     * Kunci (pid, start) mencegah PID daur ulang mewarisi angka proses lain. */
+    for (int i = 0; i < n; i++) {
+        if (app->procs[i].pss)
+            continue;
+        for (int j = 0; j < app->npss_lalu; j++) {
+            if (app->pss_lalu[j].pid == app->procs[i].pid &&
+                app->pss_lalu[j].start == app->procs[i].start) {
+                app->procs[i].pss = app->pss_lalu[j].pss;
+                break;
+            }
+        }
+    }
+
     /* --- hitung CPU % per proses dari selisih tick --- */
     if (dt > 0.0 && app->nsebelumnya > 0) {
         for (int i = 0; i < n; i++) {
@@ -175,12 +236,20 @@ int pk_detak(struct pk_app *app)
     app->nsebelumnya = n;
     app->waktu_sebelumnya = kini;
 
-    /* --- ukur diri sendiri --- */
+    /* --- ukur diri sendiri + rekap RSS/PSS --- */
+    app->n_pss_dibaca = 0;
+    app->rss_semua = 0;
+    app->pss_semua = 0;
     for (int i = 0; i < n; i++) {
+        if (app->procs[i].pss) {
+            app->n_pss_dibaca++;
+            app->pss_semua += app->procs[i].pss;
+        }
+        app->rss_semua += app->procs[i].rss;
         if (app->procs[i].pid == getpid()) {
             app->cpu_diri = app->procs[i].cpu;
             app->rss_diri = app->procs[i].rss;
-            break;
+            app->pss_diri = app->procs[i].pss;
         }
     }
 
@@ -217,8 +286,20 @@ int pk_detak(struct pk_app *app)
         g->jumlah++;
         g->cpu += p->cpu;
         g->mem += p->pss ? p->pss : p->rss;
+        g->mem_rss += p->rss;
     }
 
     urutkan_grup(app);
+
+    /* --- simpan PSS untuk detak berikutnya --- */
+    app->npss_lalu = 0;
+    for (int i = 0; i < n && app->npss_lalu < PK_MAX_PROSES; i++) {
+        if (!app->procs[i].pss)
+            continue;
+        struct pk_pss_simpan *s2 = &app->pss_lalu[app->npss_lalu++];
+        s2->pid = app->procs[i].pid;
+        s2->start = app->procs[i].start;
+        s2->pss = app->procs[i].pss;
+    }
     return n;
 }

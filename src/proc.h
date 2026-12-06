@@ -27,11 +27,27 @@ struct pk_proc {
     unsigned long long start;     /* waktu mulai (tick sejak boot) */
 
     unsigned long long vsz;       /* ukuran memori virtual (bita) */
-    unsigned long long rss;       /* RSS (bita) — cepat, dari statm/stat */
-    unsigned long long pss;       /* PSS (bita) — akurat, dari smaps_rollup; 0 = belum */
+    /* RSS vs PSS — ini yang paling sering disalahpahami:
+     *
+     *   RSS = seluruh halaman proses yang sedang berada di RAM. Halaman
+     *         pustaka bersama (libc, libX11, GTK, font) ikut dihitung penuh
+     *         di SETIAP proses yang memakainya. Empat proses yang memakai
+     *         libc 2 MB melaporkan 4 x 2 MB walau RAM-nya hanya 2 MB.
+     *   PSS = RSS, tetapi setiap halaman bersama dibagi rata kepada semua
+     *         proses yang memetakannya (halaman privat tetap dihitung penuh).
+     *         Kalau 4 proses memakai satu halaman 4 KB, masing-masing
+     *         menyumbang 1 KB. Jumlah PSS seluruh proses = RAM yang benar-
+     *         benar terpakai, tanpa dobel.
+     *
+     * PSS dibaca dari /proc/<pid>/smaps_rollup (kernel 4.14+). Di proses besar
+     * berkas ini bisa puluhan ribu baris, jadi membacanya tiap detak untuk
+     * semua proses membuat aplikasi berat. Karena itu `pss` diisi bergiliran
+     * (dibatasi PK_PSS_PER_DETAK), sementara `rss` selalu segar. */
+    unsigned long long rss;       /* RSS (bita) — murah, dari stat (field 24) */
+    unsigned long long pss;       /* PSS (bita) — dari smaps_rollup; 0 = belum dibaca */
 
     double cpu;                   /* % CPU, skala 100% = seluruh mesin */
-    double mem_pct;               /* % dari total RAM (pakai rss) */
+    double mem_pct;               /* % dari total RAM (pakai pss, jatuh ke rss) */
 };
 
 /* --- keterangan prosesor (dibaca sekali, isinya tetap) --- */
@@ -141,6 +157,23 @@ int pk_read_proc(pid_t pid, struct pk_proc *out);
 /* Baca PSS satu proses dari /proc/<pid>/smaps_rollup.
  * Mengembalikan bita, atau 0 kalau tidak boleh dibaca / tidak ada. */
 unsigned long long pk_read_pss(pid_t pid);
+
+/* Jumlah proses yang PSS-nya dibaca ulang pada satu panggilan pk_scan.
+ *
+ * Ini barisan berjalan (round-robin), bukan sampel acak: setiap panggilan
+ * membaca `maks` proses berikutnya, jadi seluruh daftar tetap tercakup dan
+ * tidak ada proses yang "lupa" diperbarui. Dengan 100 proses dan maks 48,
+ * satu proses diperbarui setiap dua-tiga detak — cukup untuk angka memori
+ * yang bergerak lambat, sementara bebannya tetap di bawah 1 ms per detak.
+ * Isi 0 untuk menonaktifkan pembacaan PSS (dipakai uji kecepatan). */
+void pk_set_pss_per_detak(int maks);
+int pk_pss_per_detak(void);
+
+/* Hitung ulang seluruh tabel PSS tanpa batas, sekali.
+ * Dipakai sebelum menyusun tangkapan layar atau saat pengguna membuka
+ * halaman yang memerlukan angka pasti. Mengembalikan jumlah proses yang
+ * berhasil dibaca. */
+int pk_pss_penuh(struct pk_proc *arr, int n);
 
 /* Isi sistem (CPU total/idle, memori) dari /proc/stat dan /proc/meminfo. */
 int pk_read_system(struct pk_system *out);

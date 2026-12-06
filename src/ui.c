@@ -122,7 +122,12 @@ static const char *T_kol_pid[2]    = {"PID", "PID"};
 static const char *T_kol_user[2]   = {"Pengguna", "User"};
 static const char *T_kol_status[2] = {"Status", "Status"};
 static const char *T_kol_cpu[2]    = {"CPU", "CPU"};
-static const char *T_kol_mem[2]    = {"Memori", "Memory"};
+/* Kolom memori memakai PSS. Judulnya diberi keterangan supaya tidak ada
+ * yang menyangka ini RSS seperti di ps/top. */
+static const char *T_kol_mem[2]    = {"Memori (PSS)", "Memory (PSS)"};
+static const char *T_saring_mem[2] = {
+    "Memori (PSS) — memori bersama sudah dibagi ke tiap proses",
+    "Memory (PSS) — shared memory already split across processes"};
 static const char *T_kol_thread[2] = {"Thread", "Threads"};
 
 static const char *T_kartu_cpu[2]  = {"CPU", "CPU"};
@@ -578,14 +583,25 @@ static void bangun(struct pk_ui *ui)
      * berfungsi"). */
     ps_tambah(&p, "ttk::entry .batang.isi.tumpuk.proses.cari.e -width 32 "
                   "-textvariable ::cari;");
-    /* Petunjuk di dalam kotak: label yang ditempel di atas entry, disembunyikan
-     * begitu ada isi atau fokus. */
+    /* Petunjuk di dalam kotak: label yang ditempel di atas entry.
+     *
+     * Dulu petunjuk ini hanya disembunyikan oleh <FocusIn>. Akibatnya, kalau
+     * isi kotak berubah TANPA kotaknya difokuskan — Escape, "set ::cari ...",
+     * atau jendela tanpa pengelola jendela — label itu tetap menutupi entry
+     * dan teks yang diketik tidak terlihat ("kotaknya kosong padahal menyaring").
+     * Sekarang petunjuk diatur oleh satu fungsi yang melihat ISI dan FOKUS. */
+    ps_tambah(&p, "set ::teks_petunjuk {%s};", T_cari[n]);
     ps_tambah(&p, "ttk::label .batang.isi.tumpuk.proses.cari.eh -text {%s} -style Dim.TLabel;", T_cari[n]);
     ps_tambah(&p, "place .batang.isi.tumpuk.proses.cari.eh -in .batang.isi.tumpuk.proses.cari.e -x 6 -rely 0.5 -anchor w;");
-    ps_tambah(&p, "bind .batang.isi.tumpuk.proses.cari.e <FocusIn>  "
-                  "{.batang.isi.tumpuk.proses.cari.eh configure -text {}};");
-    ps_tambah(&p, "bind .batang.isi.tumpuk.proses.cari.e <FocusOut> "
-                  "{if {$::cari eq {}} {.batang.isi.tumpuk.proses.cari.eh configure -text {%s}}};", T_cari[n]);
+    ps_tambah(&p, "proc kabatask_petunjuk {} {"
+                  "  if {$::cari ne {}} {set ::tampil_petunjuk 0}"
+                  "  elseif {[focus] eq {.batang.isi.tumpuk.proses.cari.e}} {set ::tampil_petunjuk 0}"
+                  "  else {set ::tampil_petunjuk 1};"
+                  "  .batang.isi.tumpuk.proses.cari.eh configure "
+                  "    -text [expr {$::tampil_petunjuk ? $::teks_petunjuk : {}}];"
+                  "};");
+    ps_tambah(&p, "bind .batang.isi.tumpuk.proses.cari.e <FocusIn>  {kabatask_petunjuk};");
+    ps_tambah(&p, "bind .batang.isi.tumpuk.proses.cari.e <FocusOut> {kabatask_petunjuk};");
     ps_tambah(&p, "pack .batang.isi.tumpuk.proses.cari.e -side left -ipady 3;");
     ps_tambah(&p, "ttk::checkbutton .batang.isi.tumpuk.proses.cari.c -text {%s} -variable ::tampil_sistem "
                   "-command {kabatask_sistem};", T_sistem[n]);
@@ -614,7 +630,12 @@ static void bangun(struct pk_ui *ui)
     ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t heading user -text {};");
     ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t heading status -text {%s} -anchor w;", T_kol_status[n]);
     ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t heading cpu -text {%s} -anchor e;", T_kol_cpu[n]);
-    ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t heading mem -text {%s} -anchor e;", T_kol_mem[n]);
+    /* Keterangan di kepala kolom: PSS, bukan RSS. Selisihnya besar dan sering
+     * disalahpahami, jadi lebih baik ditulis di tempat angkanya dibaca. */
+    ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t heading mem "
+                  "-text {%s} -anchor e; "
+                  ".batang.isi.tumpuk.proses.bingkai.t heading mem -command "
+                  "{kabatask_info_mem};", T_kol_mem[n]);
     ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t heading thread -text {%s} -anchor e;", T_kol_thread[n]);
     ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t column #0 -width 240 -stretch 1;");
     ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t column pid -width 0 -minwidth 0 -stretch 0;");
@@ -1710,6 +1731,17 @@ static void gambar(struct pk_ui *ui)
 {
     struct pk_app *a = &ui->app;
 
+    /* Petunjuk kotak cari diselaraskan di SETIAP gambar.
+     *
+     * Ini pengaman, bukan hiasan. Petunjuk itu label yang ditempel DI ATAS
+     * entry, jadi kalau keadaannya tidak diperbarui ia menutupi teks yang
+     * sedang diketik — persis keluhan "kotaknya kosong padahal menyaring".
+     * Tk mengirim trace variabel dengan urutan yang berbeda antara perubahan
+     * dari widget dan dari kode, jadi mengandalkan trace saja tidak cukup;
+     * di sini keadaannya dipastikan sekali per gambar. */
+    if (ui->halaman == 0)
+        tk_jalan(ui->interp, "catch {kabatask_petunjuk}", NULL, 0);
+
     gambar_kartu(ui);
     if (ui->halaman == 1)
         gambar_kinerja(ui);
@@ -1888,14 +1920,26 @@ static void gambar(struct pk_ui *ui)
          * pesannya disusun di dalam format Tcl dengan tanda kutip, dan kutip
          * bersarang itu memutus perintahnya — catch menelannya, sehingga bilah
          * status tidak pernah berubah. */
+        /* Sebut dasar angka memori. Ini penting justru karena banyak orang
+         * mengira kolom memori = RSS seperti di top: kalau PSS baru terbaca
+         * untuk sebagian proses, pengguna berhak tahu. */
+        int tak_terbaca = a->nprocs - a->n_pss_dibaca;
+        char dasar_mem[96];
+        if (a->n_pss_dibaca >= a->nprocs && a->nprocs > 0)
+            snprintf(dasar_mem, sizeof dasar_mem, "PSS");
+        else
+            snprintf(dasar_mem, sizeof dasar_mem, "PSS %d/%d%s%d",
+                     a->n_pss_dibaca, a->nprocs,
+                     a->bahasa ? " RSS " : " RSS ", tak_terbaca);
+
         if (a->cari[0])
-            snprintf(teks, sizeof teks, "CPU %dx · %.1f GB RAM · %s %s: %d %s",
-                     a->sys.ncpu, a->sys.mem_total_kb / 1048576.0,
+            snprintf(teks, sizeof teks, "CPU %dx · %.1f GB RAM · %s · %s %s: %d %s",
+                     a->sys.ncpu, a->sys.mem_total_kb / 1048576.0, dasar_mem,
                      a->bahasa ? "filter" : "cari", a->cari, baris,
                      a->bahasa ? "match" : "cocok");
         else
-            snprintf(teks, sizeof teks, "CPU %dx · %.1f GB RAM",
-                     a->sys.ncpu, a->sys.mem_total_kb / 1048576.0);
+            snprintf(teks, sizeof teks, "CPU %dx · %.1f GB RAM · %s",
+                     a->sys.ncpu, a->sys.mem_total_kb / 1048576.0, dasar_mem);
         char aman[520];
         tk_aman(teks, aman, sizeof aman);
         ps_awal(&ps);
@@ -1960,17 +2004,64 @@ static int cmd_saring(ClientData cd, Tcl_Interp *i, int argc, const char *argv[]
     char isi[PK_NAME_MAX];
     snprintf(isi, sizeof isi, "%s",
              Tcl_GetVar(i, "cari", TCL_GLOBAL_ONLY) ?: "");
-    /* Jaring pengaman: kalau -textvariable tidak aktif (mis. biner lama masih
-     * terpasang), baca langsung isi entry-nya sehingga pencarian tetap bekerja. */
-    if (!isi[0]) {
-        tk_jalan(i, "catch {set ::cari [.batang.isi.tumpuk.proses.cari.e get]}",
-                 NULL, 0);
-        const char *dari_entry = Tcl_GetVar(i, "cari", TCL_GLOBAL_ONLY);
-        if (dari_entry && dari_entry[0])
-            snprintf(isi, sizeof isi, "%s", dari_entry);
-    }
+
+    /* JANGAN membaca isi widget di sini sebagai "cadangan".
+     *
+     * Percobaan pertama menambahkan cadangan: kalau variabel kosong, ambil
+     * [.pe.cari.e get]. Itu salah, dan kesalahannya halus. Ketika variabel
+     * ditulis secara programatis (set ::cari …, tombol Escape), Tk mengirim
+     * trace LEBIH DULU, baru menyusul menyegarkan widget. Jadi di dalam trace
+     * widget masih berisi teks LAMA: cadangan itu membaca teks basi, menimpa
+     * variabel yang baru diisi, dan widget lalu disegarkan ke nilai basi itu.
+     * Akibatnya "set ::cari python" membuat kotak tampak kosong.
+     *
+     * Sekarang sumber kebenaran hanya satu: variabel ::cari. Widget memuatnya
+     * lewat -textvariable, dan setiap perubahan dari sisi aplikasi juga
+     * menghapus isi widget secara eksplisit. */
     snprintf(ui->app.cari, sizeof ui->app.cari, "%s", isi);
     gambar(ui);
+    return TCL_OK;
+}
+
+/* kabatask_info_mem — dipanggil saat kepala kolom "Memori (PSS)" diklik.
+ *
+ * PSS dibaca bergiliran tiap detak (supaya ringan), jadi bisa ada baris yang
+ * angkanya masih dari beberapa detak lalu. Di sini seluruh tabel dihitung
+ * ulang tanpa batas, sekali, lalu layar digambar lagi. Sesudah itu bilah
+ * status menyebut terus terang dasarnya:
+ *   "Memori: PSS dari 118 proses + RSS 0 proses (3 tak terbaca)"
+ */
+static int cmd_info_mem(ClientData cd, Tcl_Interp *i, int argc, const char *argv[])
+{
+    struct pk_ui *ui = cd;
+    (void)argc; (void)argv;
+    int n = ui->app.nprocs;
+    int dapat = pk_pss_penuh(ui->app.procs, n);
+    if (n > 0)
+        ui->app.n_pss_dibaca = dapat;
+    /* Jumlah memori per grup HARUS dihitung ulang: pk_detak tidak dijalankan
+     * di sini, jadi tanpa ini tabel tetap menampilkan angka PSS/RSS yang lama
+     * walaupun app.procs sudah berisi PSS baru (uji menangkapnya: anak uji
+     * ber-RSS 14.6 MB tetap tertulis 14.6 MB padahal PSS-nya 7.5 MB). */
+    pk_hitung_ulang_mem(&ui->app);
+    gambar(ui);
+
+    /* Penjelasan singkat di bilah status — bukan dialog: aturan panel ini
+     * tidak memakai kotak pesan. */
+    char teks[260];
+    int gagal = n - dapat;
+    if (gagal > 0)
+        snprintf(teks, sizeof teks, "%s — %d/%d (%d %s)",
+                 T_saring_mem[ui->app.bahasa], dapat, n, gagal,
+                 ui->app.bahasa ? "unreadable" : "tak terbaca");
+    else
+        snprintf(teks, sizeof teks, "%s", T_saring_mem[ui->app.bahasa]);
+
+    char aman[520];
+    tk_aman(teks, aman, sizeof aman);
+    char jalan[640];
+    snprintf(jalan, sizeof jalan, "catch {.status.kanan configure -text {%s}}", aman);
+    tk_jalan(i, jalan, NULL, 0);
     return TCL_OK;
 }
 
@@ -2244,7 +2335,7 @@ static int cmd_bahasa(ClientData cd, Tcl_Interp *i, int argc, const char *argv[]
     ps_tambah(&p, ".atas.jeda configure -text {%s};",
               ui->jeda ? T_lanjut[n] : T_jeda[n]);
     ps_tambah(&p, ".batang.isi.tumpuk.proses.cari.c configure -text {%s};", T_sistem[n]);
-    ps_tambah(&p, ".batang.isi.tumpuk.proses.cari.eh configure -text {%s};", T_cari[n]);
+    ps_tambah(&p, "set ::teks_petunjuk {%s}; kabatask_petunjuk;", T_cari[n]);
     ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t heading #0 -text {%s}; .batang.isi.tumpuk.proses.bingkai.t heading pid -text {%s};", T_kol_nama[n], T_kol_pid[n]);
     ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t heading user -text {%s}; .batang.isi.tumpuk.proses.bingkai.t heading status -text {%s};",
               T_kol_user[n], T_kol_status[n]);
@@ -2331,6 +2422,7 @@ void pk_ui_init(struct pk_ui **keluar, Tcl_Interp *interp)
     Tcl_CreateCommand(interp, "kabatask_saring", cmd_saring, ui, NULL);
     Tcl_CreateCommand(interp, "kabatask_halaman", cmd_halaman, ui, NULL);
     Tcl_CreateCommand(interp, "kabatask_buka", cmd_buka, ui, NULL);
+    Tcl_CreateCommand(interp, "kabatask_info_mem", cmd_info_mem, ui, NULL);
 
     pasang_gaya(interp);
     bangun(ui);
@@ -2345,10 +2437,13 @@ void pk_ui_init(struct pk_ui **keluar, Tcl_Interp *interp)
      * Variabel ::cari kini dipantau langsung, jadi apa pun cara isinya berubah,
      * tabel ikut menyaring. KeyRelease dibuang supaya tidak menyaring dua kali. */
     tk_wajib(interp,
-             "trace add variable ::cari write {kabatask_saring};");
+             "trace add variable ::cari write {kabatask_saring; kabatask_petunjuk};");
     tk_wajib(interp,
+             /* Widget dikosongkan juga: karena Tk mengirim trace lebih dulu,
+              * menghapus isi widget SESUDAH set adalah urutan yang benar. */
              "bind .batang.isi.tumpuk.proses.cari.e <Escape> "
-             "{set ::cari {}; .batang.isi.tumpuk.proses.cari.e delete 0 end};");
+             "{.batang.isi.tumpuk.proses.cari.e delete 0 end; set ::cari {}; "
+             "kabatask_petunjuk};");
 
     /* versi di halaman Tentang */
     char skrip[256];

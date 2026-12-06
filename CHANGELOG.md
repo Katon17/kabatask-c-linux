@@ -8,6 +8,64 @@ versi memakai penomoran `1.0.0-mN` selama masih tahap penyesuaian.
 > releases are summarised in English at the end of
 > [`README.en.md`](README.en.md#version-history).
 
+## [1.0.0-m24] — 2026-11-27
+
+### Diubah
+- **Kolom Memori memakai PSS, bukan RSS.** Ini perbedaan yang selama ini
+  membuat angka KabaTask lebih besar daripada kenyataan:
+
+  | | per proses | 4 proses sama |
+  | --- | --- | --- |
+  | RSS | 14,0 MB | 55,9 MB — pustaka bersama dihitung 4x |
+  | PSS | 9,3 MB | 37,3 MB — benar |
+
+  RSS memasukkan setiap halaman pustaka bersama (libc, libX11, fontconfig)
+  secara penuh ke semua proses yang memetakannya. PSS membagi halaman itu
+  kepada pemakainya, sehingga jumlah PSS seluruh proses sama dengan RAM yang
+  sungguh terpakai. Diukur dengan empat proses Python di mesin uji:
+  **18,6 MB (33%) dulu terhitung dobel.**
+- Judul kolom menjadi `Memori (PSS)` supaya tidak disangka RSS seperti di
+  `ps`/`top`. Kepala kolom bisa diklik: seluruh tabel dihitung ulang dengan PSS
+  penuh, lalu bilah status menjelaskan dasarnya.
+- Bilah status menyebut dasar angka: `PSS 12/101 RSS 89` — 89 proses tidak
+  boleh dibaca `/proc/<pid>/smaps_rollup` (milik pengguna lain) sehingga
+  memakai RSS. Angka tidak disembunyikan atau ditebak.
+
+### Tetap ringan
+- Membaca `smaps_rollup` untuk semua proses tiap detak itu mahal (aplikasi
+  besar punya ribuan baris peta memori). Karena itu PSS dibaca **bergiliran**:
+  48 proses per detak, penanda berjalan, jadi semua proses tetap kebagian dan
+  biayanya tidak tumbuh mengikuti jumlah proses. Diukur: 98 proses, PSS
+  48 proses = 0,78 ms per detak.
+- `pk_read_pss` memakai `read()` 8 KB dan berhenti setelah baris `Pss:` —
+  tidak membaca seluruh berkas.
+- **Simpanan PSS antar-detak** (kunci `pid` + waktu mulai). Tanpa ini proses
+  yang tidak kebagian giliran akan ber-`pss` 0 dan kolom memorinya berkedip
+  antara PSS dan RSS. PID daur ulang tidak mewarisi angka proses lain.
+
+### Diperbaiki
+- `kabatask_info_mem` dulu hanya membaca PSS tanpa menghitung ulang jumlah per
+  grup, sehingga tabel tetap menampilkan angka lama (RSS) walau PSS-nya sudah
+  baru. Sekarang memanggil `pk_hitung_ulang_mem`.
+- Petunjuk **"Cari nama atau PID"** adalah label yang ditempel di atas entry dan
+  hanya disembunyikan oleh `<FocusIn>`. Kalau isi kotak berubah tanpa fokus
+  (Escape, `set ::cari`, jendela tanpa pengelola jendela), label itu tetap
+  menutupi teks sehingga kotak tampak kosong padahal menyaring. Sekarang
+  keadaannya diselaraskan lewat `kabatask_petunjuk` setiap kali layar digambar.
+- Jaring pengaman `cmd_saring` yang membaca isi widget **dibuang**: karena Tk
+  mengirim trace sebelum menyegarkan widget, isi yang dibaca masih basi dan
+  nilai basi itu menimpa variabel — `set ::cari python` membuat kotak tampak
+  kosong. Sumber kebenaran kini hanya variabel `::cari`.
+
+### Uji
+- 83 asersi (dari 68) di `make test`, ditambah 8 uji antarmuka baru:
+  - kolom memori = PSS pembacaan langsung, bukan RSS;
+  - pembacaan PSS dibatasi anggaran dan **bergiliran** antar detak;
+  - angka **tidak berkedip** selama 4 detak;
+  - halaman bersama 8 MB benar-benar dibagi dua (PSS/RSS = 0,51).
+- Uji antarmuka membuat proses anaknya sendiri dengan pemetaan `MAP_SHARED`,
+  karena di sandbox semua proses lain milik root dan tidak boleh dibaca.
+
 ## [1.0.0-m23] — 2026-11-27
 
 ### Diperbaiki

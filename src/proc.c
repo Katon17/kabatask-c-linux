@@ -10,6 +10,7 @@
 #include "proc.h"
 
 #include <ctype.h>
+#include <fcntl.h>
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -180,20 +181,74 @@ unsigned long long pk_read_pss(pid_t pid)
     char path[64];
     snprintf(path, sizeof path, "/proc/%d/smaps_rollup", (int)pid);
 
-    FILE *f = fopen(path, "r");
-    if (!f)
+    /* read() langsung, bukan fopen/fgets: smaps_rollup untuk proses besar bisa
+     * puluhan ribu baris, dan Pss: selalu berada dekat awal (sesudah Rss:).
+     * Kita hanya perlu satu baris, jadi baca per 4 KB lalu berhenti. */
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
         return 0;
 
-    char line[256];
+    static char buf[8192];
+    ssize_t n = read(fd, buf, sizeof buf - 1);
+    close(fd);
+    if (n <= 0)
+        return 0;
+    buf[n] = '\0';
+
+    /* Berkas bisa terpotong di tengah baris; kalau Pss: belum ketemu dan
+     * buffer penuh, itu berarti formatnya tidak seperti yang diharapkan —
+     * lebih baik melaporkan 0 (pemanggil jatuh ke RSS) daripada menebak. */
     unsigned long long pss = 0;
-    while (fgets(line, sizeof line, f)) {
-        if (strncmp(line, "Pss:", 4) == 0) {
-            pss = strtoull(line + 4, NULL, 10) * 1024ULL;
+    char *baris = buf;
+    while (baris && *baris) {
+        if (strncmp(baris, "Pss:", 4) == 0) {
+            pss = strtoull(baris + 4, NULL, 10) * 1024ULL;
             break;
         }
+        baris = strchr(baris, '\n');
+        if (baris)
+            baris++;
     }
-    fclose(f);
     return pss;
+}
+
+/* -------------------------------------------------------------------------
+ * Anggaran pembacaan PSS per detak
+ *
+ * Membaca smaps_rollup 100+ proses setiap detak itu pemborosan: untuk aplikasi
+ * besar berkasnya ribuan baris. Padahal angka memori bergerak jauh lebih lambat
+ * daripada CPU — cukup diperbarui bergiliran.
+ *
+ * Karena itu pk_scan memakai penanda berjalan: tiap panggilan membaca `maks`
+ * proses berikutnya dalam urutan hasil pindai. Semua proses tetap kebagian,
+ * dan biayanya tetap (bukan tumbuh mengikuti jumlah proses).
+ * ---------------------------------------------------------------------- */
+#define PSS_PER_DETAK_BAWAAN 48
+static int pss_per_detak = PSS_PER_DETAK_BAWAAN;
+static int pss_penanda;                 /* indeks awal pembacaan berikutnya */
+
+void pk_set_pss_per_detak(int maks)
+{
+    if (maks < 0)
+        maks = 0;
+    pss_per_detak = maks;
+}
+
+int pk_pss_per_detak(void)
+{
+    return pss_per_detak;
+}
+
+int pk_pss_penuh(struct pk_proc *arr, int n)
+{
+    int dapat = 0;
+    for (int i = 0; i < n; i++) {
+        unsigned long long p = pk_read_pss(arr[i].pid);
+        arr[i].pss = p;                 /* 0 = tidak boleh dibaca; pemanggil pakai RSS */
+        if (p)
+            dapat++;
+    }
+    return dapat;
 }
 
 static int baca_sistem_cpu(struct pk_system *out)
@@ -284,13 +339,31 @@ int pk_scan(struct pk_proc *arr, int max, struct pk_system *sys)
         struct pk_proc *p = &arr[n];
         if (pk_read_proc(pid, p) != 0)
             continue;
-        if (sys && sys->mem_total_kb > 0)
-            p->mem_pct = (double)p->rss / ((double)sys->mem_total_kb * 1024.0) * 100.0;
         n++;
     }
     closedir(d);
 
     qsort(arr, (size_t)n, sizeof arr[0], banding_cpu);
+
+    /* PSS dibaca SESUDAH urutan tetap, supaya penanda bergiliran menunjuk ke
+     * proses yang sama dari detak ke detak (urutan CPU berubah-ubah, dan itu
+     * membuat sebagian proses tidak pernah kebagian). */
+    if (pss_per_detak > 0 && n > 0) {
+        int maks = pss_per_detak < n ? pss_per_detak : n;
+        for (int k = 0; k < maks; k++) {
+            int i = (pss_penanda + k) % n;
+            arr[i].pss = pk_read_pss(arr[i].pid);
+        }
+        pss_penanda = (pss_penanda + maks) % n;
+    }
+
+    /* Persen memori memakai PSS kalau sudah terbaca — itulah angka yang tidak
+     * menghitung pustaka bersama berkali-kali. */
+    if (sys && sys->mem_total_kb > 0) {
+        double total = (double)sys->mem_total_kb * 1024.0;
+        for (int i = 0; i < n; i++)
+            arr[i].mem_pct = (double)(arr[i].pss ? arr[i].pss : arr[i].rss) / total * 100.0;
+    }
     return n;
 }
 
