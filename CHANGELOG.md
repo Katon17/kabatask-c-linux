@@ -3,6 +3,27 @@
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/id/1.1.0/);
 versi memakai penomoran `1.0.0-mN` selama masih tahap penyesuaian.
 
+## [1.0.0-m22] — 2026-11-27
+
+### Diperbaiki
+- **Tanda pilihan (mark biru) hilang pada baris dengan pemakaian besar.**
+  Pencocokan pilihan antar-detak memakai PID yang tertulis di teks baris, padahal
+  satu grup bisa berpindah dari `nama (PID)` ke `nama (N proses)` ketika jumlah
+  anggotanya berubah — pada baris berat (mis. browser > 1 GB) ini sering terjadi.
+  Pilihan kini disimpan sebagai **nama grup** (kunci utama) + PID (cadangan).
+- Pilihan tidak lagi langsung dibuang ketika barisnya tidak ditemukan pada satu
+  detak; dibuang hanya setelah 4 detak berturut-turut hilang.
+- **Akhiri tugas memakai indeks baris yang berubah tiap detak**, sehingga pada
+  baris berat tombolnya bisa menunjuk proses lain atau menolak dengan "proses
+  sistem". Kini grup dicari lewat nama yang tersimpan.
+- Tombol Akhiri tugas tetap mati saat baris **gabungan** (N proses) dipilih;
+  sekarang menyala dan menampilkan penjelasan yang jujur bahwa grup berisi
+  beberapa proses.
+
+### Ditambahkan
+- Uji antarmuka: tanda pilihan bertahan 6/6 gambar ulang, dan baris gabungan
+  bisa ditandai lalu bertahan.
+
 ## [1.0.0-m21] — 2026-11-27
 
 ### Diperbaiki

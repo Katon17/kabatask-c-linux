@@ -239,6 +239,107 @@ int main(void)
                 semua_ok, semua_ok ? "cpu mem disk net gpu" : catatan);
     }
 
+
+    /* ---- m22: tanda pilihan BERTAHAN saat tabel dibangun ulang ----
+     * Keluhan pengguna: "mark biru langsung hilang", terutama pada baris yang
+     * pemakaiannya besar (mis. firefox-bin > 1 GB) — di situ jumlah proses
+     * dalam grup berubah-ubah sehingga teks barisnya berganti dari
+     * "nama (PID)" menjadi "nama (N proses)". Pilihan sekarang disimpan
+     * sebagai NAMA grup, jadi barisnya tetap ketemu. */
+    {
+        Tcl_Eval(i, "kabatask_halaman 0");
+        pk_ui_detak(ui);
+        Tcl_Eval(i, "update");
+
+        /* pilih baris pertama lewat event yang sama seperti klik pengguna */
+        int anak = angka(i, "llength [.batang.isi.tumpuk.proses.bingkai.t children {}]");
+        char baris0[256] = "";
+        snprintf(baris0, sizeof baris0,
+                 "lindex [.batang.isi.tumpuk.proses.bingkai.t children {}] 0");
+        if (anak > 0) {
+            char skrip[400];
+            snprintf(skrip, sizeof skrip,
+                     "set ::b0 [%s]; "
+                     ".batang.isi.tumpuk.proses.bingkai.t selection set $::b0; "
+                     "kabatask_pilihan; set ::b0", baris0);
+            if (Tcl_Eval(i, skrip) == TCL_OK) { /* id baris tersimpan di ::b0 */ }
+
+            const char *id0 = teks(i, "set ::b0");
+            char nama0[256] = "";
+            snprintf(nama0, sizeof nama0, "%s", id0);
+            /* detak berkali-kali: pilihan harus tetap menempel */
+            int masih = 0;
+            char pilihan_akhir[8][64];
+            for (int k = 0; k < 6; k++) {
+                pk_ui_detak(ui);
+                Tcl_Eval(i, "update");
+                int n = angka(i, "llength [.batang.isi.tumpuk.proses.bingkai.t selection]");
+                if (n == 1) {
+                    const char *sel = teks(i,
+                        "lindex [.batang.isi.tumpuk.proses.bingkai.t selection] 0");
+                    snprintf(pilihan_akhir[k], sizeof pilihan_akhir[k], "%s", sel);
+                    masih++;
+                } else {
+                    pilihan_akhir[k][0] = '\0';
+                }
+            }
+            snprintf(catatan, sizeof catatan,
+                     "pilihan=%s, bertahan %d/6 detak", nama0, masih);
+            periksa("tanda pilihan bertahan setelah 6 kali gambar ulang", masih == 6, catatan);
+
+            /* tombol Akhiri tugas harus tetap aktif selama ada pilihan */
+            const char *keadaan = teks(i,
+                ".batang.isi.tumpuk.proses.cari.akhir cget -state");
+            snprintf(catatan, sizeof catatan, "state=%s", keadaan);
+            periksa("Akhiri tugas tetap aktif selama baris masih ditandai",
+                    strcmp(keadaan, "normal") == 0, catatan);
+        } else {
+            periksa("tabel punya baris untuk diuji pilihannya", 0, "tabel kosong");
+        }
+    }
+
+    /* ---- m22: baris gabungan (grup > 1 proses) juga bisa dipilih ---- */
+    {
+        /* cari baris yang teksnya memuat "proses"/"processes" */
+        int n = angka(i, "llength [.batang.isi.tumpuk.proses.bingkai.t children {}]");
+        int ketemu = -1;
+        char id_gabung[64] = "";
+        for (int k = 0; k < n && k < 60; k++) {
+            char skrip[400];
+            snprintf(skrip, sizeof skrip,
+                     "set ::t [.batang.isi.tumpuk.proses.bingkai.t item "
+                     "[lindex [.batang.isi.tumpuk.proses.bingkai.t children {}] %d] "
+                     "-text]; set ::t", k);
+            const char *t2 = teks(i, skrip);
+            if (strstr(t2, "proses)") || strstr(t2, "processes)")) {
+                ketemu = k;
+                snprintf(skrip, sizeof skrip,
+                         "lindex [.batang.isi.tumpuk.proses.bingkai.t children {}] %d", k);
+                snprintf(id_gabung, sizeof id_gabung, "%s", teks(i, skrip));
+                break;
+            }
+        }
+        if (ketemu >= 0) {
+            char skrip[400];
+            snprintf(skrip, sizeof skrip,
+                     ".batang.isi.tumpuk.proses.bingkai.t selection set {%s}; "
+                     "kabatask_pilihan", id_gabung);
+            Tcl_Eval(i, skrip);
+            int bertahan = 1;
+            for (int k = 0; k < 4; k++) {
+                pk_ui_detak(ui);
+                Tcl_Eval(i, "update");
+                if (angka(i, "llength [.batang.isi.tumpuk.proses.bingkai.t selection]") != 1)
+                    bertahan = 0;
+            }
+            snprintf(catatan, sizeof catatan, "baris=%s, bertahan=%d", id_gabung, bertahan);
+            periksa("baris gabungan (N proses) bisa ditandai dan bertahan",
+                    bertahan, catatan);
+        } else {
+            printf("  [lewat] tidak ada baris gabungan pada detak ini\n");
+        }
+    }
+
     /* ---- m11: kanvas tidak menumpuk (dulu "delete semua" gagal) ---- */
     {
         Tcl_Eval(i, "kabatask_kinerja 0");

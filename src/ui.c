@@ -92,6 +92,12 @@ struct pk_ui {
      *                     urutan, karena urutan berubah mengikuti beban) */
     int proses_terpilih;
     pid_t pid_terpilih;
+    /* Nama grup yang dipilih. PID saja TIDAK cukup: jumlah proses dalam grup
+     * berubah-ubah (mis. "firefox-bin (83112)" bisa menjadi "(3 proses)" saat
+     * jumlah anggotanya berubah), sehingga baris yang sama tidak lagi punya
+     * teks ber-PID dan pilihan lama dianggap hilang. Nama grup stabil. */
+    char nama_terpilih[PK_NAME_MAX];
+    int pilihan_hilang;     /* berapa detak berturut-turut barisnya tak ditemukan */
     /* 1 = tabel sedang dibangun ulang. Selama itu, event <<TreeviewSelect>>
      * yang dipicu Tk sendiri (karena baris dihapus/disisipkan) DIABAIKAN —
      * dulu event itu menimpa pilihan pengguna sehingga tandanya melompat ke
@@ -1776,10 +1782,18 @@ static void gambar(struct pk_ui *ui)
         char id_baris[32];
         snprintf(id_baris, sizeof id_baris, "g%d", g);
 
+        /* Pencocokan pilihan: NAMA grup lebih stabil daripada PID, karena satu
+         * grup bisa berpindah dari satu baris proses ke baris gabungan (dan
+         * sebaliknya) ketika jumlah anggotanya berubah. PID tetap dipakai
+         * sebagai cadangan untuk grup yang anggotanya berganti. */
+        if (ui->nama_terpilih[0] &&
+            strncmp(gr->nama, ui->nama_terpilih, PK_NAME_MAX) == 0)
+            baris_pilih = baris;
+
         if (gr->pertama >= 0 && gr->pertama < a->nprocs) {
             struct pk_proc *pr = &a->procs[gr->pertama];
             if (ui->pid_terpilih > 0 && (pid_t)pr->pid == ui->pid_terpilih)
-                baris_pilih = baris;  /* dicocokkan lewat PID, bukan urutan grup */
+                baris_pilih = baris;
             char user_aman[64];
             tk_aman(pr->user, user_aman, sizeof user_aman);
             char teks_baris[PK_NAME_MAX * 2 + 24];
@@ -1792,6 +1806,9 @@ static void gambar(struct pk_ui *ui)
                       gr->cpu, gr->mem / 1048576.0,
                       thread_grup > 0 ? thread_grup : (long)pr->threads);
         } else {
+            if (ui->nama_terpilih[0] &&
+                strncmp(gr->nama, ui->nama_terpilih, PK_NAME_MAX) == 0)
+                baris_pilih = baris;    /* baris gabungan juga bisa dipilih */
             char teks_baris[PK_NAME_MAX * 2 + 40];
             snprintf(teks_baris, sizeof teks_baris,
                      a->bahasa ? "%s (%d processes)" : "%s (%d proses)",
@@ -1814,7 +1831,7 @@ static void gambar(struct pk_ui *ui)
      * Ini yang membuat tanda tidak hilang saat tabel dibangun ulang tiap detak:
      * event <<TreeviewSelect>> yang dipicu proses "delete" diabaikan oleh
      * cmd_pilihan (lihat sedang_menggambar), jadi pilihan tersimpan utuh. */
-    if (ui->pid_terpilih > 1 && baris_pilih >= 0) {
+    if ((ui->pid_terpilih > 1 || ui->nama_terpilih[0]) && baris_pilih >= 0) {
         /* Baris yang cocok sudah dihitung di C saat baris dibuat (dicocokkan
          * lewat PID). Mencocokkan teks lewat Tcl tidak bisa diandalkan: nama
          * grup hanya ditulis pada beberapa baris pertama, sisanya kosong. */
@@ -1829,13 +1846,24 @@ static void gambar(struct pk_ui *ui)
             ui->pid_terpilih = 0;       /* barisnya tidak bisa ditandai lagi */
             ui->proses_terpilih = -1;
         }
-    } else if (ui->pid_terpilih > 1) {
-        ui->pid_terpilih = 0;
-        ui->proses_terpilih = -1;
+    } else if (ui->pid_terpilih > 1 || ui->nama_terpilih[0]) {
+        /* Baris tidak ditemukan pada detak ini. JANGAN langsung membuang
+         * pilihan: proses bisa sedang berhenti sejenak atau tersaring, dan dulu
+         * pembuangan ini yang membuat tanda biru hilang tanpa sebab. Pilihan
+         * dibuang hanya kalau prosesnya benar-benar sudah tidak ada — dicoba
+         * beberapa detak berturut-turut supaya tidak salah buang. */
+        if (++ui->pilihan_hilang > 3) {
+            ui->pid_terpilih = 0;
+            ui->proses_terpilih = -1;
+            ui->nama_terpilih[0] = '\0';
+            ui->pilihan_hilang = 0;
+        }
     }
+    if (baris_pilih >= 0)
+        ui->pilihan_hilang = 0;
     ui->sedang_menggambar = 0;
 
-    if (ui->pid_terpilih > 1)
+    if (ui->pid_terpilih > 1 || ui->nama_terpilih[0])
         tk_jalan(ui->interp,
                  "catch {.batang.isi.tumpuk.proses.cari.akhir configure -state normal}",
                  NULL, 0);
@@ -1909,6 +1937,23 @@ static int cmd_buka(ClientData cd, Tcl_Interp *i, int argc, const char *argv[])
 }
 
 /* PID proses pertama pada grup, atau -1 kalau grup berisi lebih dari satu. */
+/* Cari indeks grup berdasarkan NAMA yang tersimpan.
+ *
+ * Penting: indeks grup TIDAK stabil antar-detak (urutan disusun ulang mengikuti
+ * beban). Dulu cmd_akhirkan memakai indeks dari id baris "g<indeks>", sehingga
+ * pada baris besar — yang peringkatnya sering berubah — tombol bisa berakhir
+ * memakai PID proses LAIN atau menolak dengan "proses sistem". */
+static int indeks_grup_nama(struct pk_ui *ui, const char *nama)
+{
+    struct pk_app *a = &ui->app;
+    if (!nama || !nama[0])
+        return -1;
+    for (int k = 0; k < a->ngrup && k < PK_GRUP_MAKS; k++)
+        if (strncmp(a->grup[k].nama, nama, PK_NAME_MAX) == 0)
+            return k;
+    return -1;
+}
+
 static int pid_grup(struct pk_ui *ui, int indeks)
 {
     struct pk_app *a = &ui->app;
@@ -1949,12 +1994,16 @@ static int cmd_pilihan(ClientData cd, Tcl_Interp *i, int argc, const char *argv[
 
     ui->proses_terpilih = -1;
     ui->pid_terpilih = 0;
+    ui->nama_terpilih[0] = '\0';
 
     if (strncmp(hasil, "g", 1) == 0) {
         int indeks = atoi(hasil + 1);
         if (indeks >= 0 && indeks < a->ngrup) {
             ui->proses_terpilih = indeks;
-            /* simpan PID (bukan hanya urutan): urutan berubah mengikuti beban */
+            /* nama grup: kunci utama pencocokan antar-detak */
+            snprintf(ui->nama_terpilih, sizeof ui->nama_terpilih, "%s",
+                     a->grup[indeks].nama);
+            /* PID hanya kalau grup berisi tepat satu proses */
             if (a->grup[indeks].jumlah == 1) {
                 int p = a->grup[indeks].pertama;
                 if (p >= 0 && p < a->nprocs)
@@ -1963,7 +2012,10 @@ static int cmd_pilihan(ClientData cd, Tcl_Interp *i, int argc, const char *argv[
         }
     }
 
-    int bisa = ui->pid_terpilih > 1;
+    /* Tombol juga menyala untuk baris GABUNGAN (grup berisi beberapa proses).
+     * Dulu syaratnya hanya pid_terpilih > 1, sehingga memilih baris seperti
+     * "firefox-bin (3 proses)" meninggalkan tombol mati tanpa penjelasan. */
+    int bisa = ui->pid_terpilih > 1 || ui->nama_terpilih[0] != '\0';
     tk_jalan(ui->interp,
              bisa ? ".batang.isi.tumpuk.proses.cari.akhir configure -state normal"
                   : ".batang.isi.tumpuk.proses.cari.akhir configure -state disabled",
@@ -1982,14 +2034,20 @@ static int cmd_akhirkan(ClientData cd, Tcl_Interp *i, int argc, const char *argv
     struct pk_app *a = &ui->app;
     int n = a->bahasa;
 
-    /* baris yang dipilih: "g<indeks>" */
-    char pilihan[64] = "";
-    tk_jalan(ui->interp,
-             "set ::pilih [.batang.isi.tumpuk.proses.bingkai.t selection];"
-             "if {$::pilih ne {}} {lindex $::pilih 0}", pilihan, sizeof pilihan);
-    if (strncmp(pilihan, "g", 1) != 0)
-        return TCL_OK;
-    int indeks = atoi(pilihan + 1);
+    /* Baris yang dipilih. Indeks dari id baris TIDAK dipakai sebagai sumber
+     * utama: indeks grup berubah setiap detak. Yang dipakai adalah nama grup
+     * yang tersimpan saat pengguna mengklik (lihat cmd_pilihan). */
+    int indeks = indeks_grup_nama(ui, ui->nama_terpilih);
+    if (indeks < 0) {
+        /* cadangan: baris yang sedang ditandai di tabel */
+        char pilihan[64] = "";
+        tk_jalan(ui->interp,
+                 "set ::pilih [.batang.isi.tumpuk.proses.bingkai.t selection];"
+                 "if {$::pilih ne {}} {lindex $::pilih 0}", pilihan, sizeof pilihan);
+        if (strncmp(pilihan, "g", 1) != 0)
+            return TCL_OK;
+        indeks = atoi(pilihan + 1);
+    }
     if (indeks < 0 || indeks >= a->ngrup)
         return TCL_OK;
 
@@ -2047,6 +2105,8 @@ static int cmd_akhirkan(ClientData cd, Tcl_Interp *i, int argc, const char *argv
 
     ui->proses_terpilih = -1;
     ui->pid_terpilih = 0;
+    ui->nama_terpilih[0] = '\0';
+    ui->pilihan_hilang = 0;
 
     /* beri jeda singkat supaya proses sempat berhenti, lalu segarkan tabel */
     {
