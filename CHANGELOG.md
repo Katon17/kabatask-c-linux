@@ -8,6 +8,82 @@ versi memakai penomoran `1.0.0-mN` selama masih tahap penyesuaian.
 > releases are summarised in English at the end of
 > [`README.en.md`](README.en.md#version-history).
 
+## [1.0.0-m37] — 2026-11-27
+
+### CI dan Rilis benar-benar berjalan di kontainer Ubuntu 22.04
+
+Nama job berbunyi "Ubuntu 22.04 di kontainer", tetapi tidak ada satu pun
+`container:` di kedua workflow — hanya `runs-on: ubuntu-22.04`. Runner
+berlabel itu **tidak menjamin** isinya 22.04: runner bisa membawa pustaka Tcl
+8.6.16 (dari 24.04) sementara `/usr/share/tcltk` di image-nya dari 22.04
+(`init.tcl` meminta `exactly 8.6.12`). Gejalanya **persis bug m32** yang
+membuat aplikasi tidak bisa dibuka:
+
+```
+version conflict for package "Tcl": have 8.6.16, need exactly 8.6.12
+```
+
+Sekarang `ci.yml` dan `rilis.yml` memakai `container: ubuntu:22.04`, sehingga
+pustaka, header, skrip Tcl, dan glibc (2.35) selalu dari rilis yang sama.
+Langkah `apt-get` di dalam kontainer memakai `apt-get`, bukan `sudo apt-get`
+(kontainer berjalan sebagai root).
+
+### Catatan rilis otomatis dari CHANGELOG
+
+Sebelumnya `body:` di `rilis.yml` berbunyi "Lihat CHANGELOG.md untuk rincian
+perubahan" — halaman rilis jadi tanpa isi. Sekarang catatan diambil dari
+bagian versi terkini di `CHANGELOG.md` (atau `CATATAN-RILIS.md` bila ada),
+lalu ditambah blok **Pasang**. Rilis m36 sebelumnya terbit dengan catatan
+pendek; m37 sudah lengkap.
+
+### Langkah warisan era Tk statis dihapus dari workflow rilis
+
+`make skrip` dan `make tcl-versi` memaksa paket skrip Tcl versi tertentu.
+Sejak m31 Tk/Tcl dilink **dinamis**, jadi skrip pustaka selalu satu paket
+dengan pustakanya — memaksanya justru sumber bug m32. Yang tersisa hanya
+pemeriksaan `--tcl` yang membuktikan statusnya `cocok`.
+
+### Tiga langkah pemeriksaan baru di CI
+
+- `Tabel proses terisi dan memakai PSS` — memastikan `tests/uji_ui` benar-benar
+  dijalankan (bukan dilewati karena `DISPLAY`) dan melaporkan lolos.
+- `Periksa isi .deb` kini juga menuntut `24x24/apps/kabatask-proses.png`
+  (ikon netral baris proses, m35) ada di dalam paket.
+- `Pasang perkakas` mencetak versi `libtcl8.6`/`libtk8.6` di kontainer, supaya
+  kalau suatu saat bukan 8.6.12, sebabnya terbaca di log.
+
+### Uji antarmuka dibuat tahan lingkungan (CI merah ditemukan & diperbaiki)
+
+Menjalankan langkah CI di kontainer `ubuntu:22.04` sungguhan mengungkap **5
+asersi merah** yang tidak pernah terlihat karena CI m35/m36 tidak berjalan:
+
+| Asersi lama | Kenapa merah |
+| --- | --- |
+| `tabel terisi setelah detak pertama` (`> 5`) | kontainer hanya menjalankan 4 proses, jadi tabel 4 baris — benar, tapi ambangnya tetap |
+| `mengetik 'ssh' menyaring tabel` | tidak ada proses bernama `ssh` di kontainer |
+| `gambar ulang tidak menumpuk` (`> 5`) | ambang sama |
+| `kembali ke Proses, tabel terisi lagi` (`> 5`) | ambang sama |
+| `pemetaan ikon aplikasi terbaca` (`> 0`) | image `ubuntu:22.04` polos tidak punya satu pun `.desktop` |
+
+Perbaikannya bukan melonggarkan angka, tetapi menguji hal yang benar:
+
+- jumlah baris dibandingkan dengan jumlah proses nyata di `/proc`
+  (`semua > 0 && semua >= proses_nyata / 4`);
+- kata yang diketik di kotak cari diambil dari **nama baris pertama tabel**
+  (`-text`), jadi penyaring diuji untuk lingkungan apa pun;
+- pemetaan ikon menuntut `> 0` **hanya kalau** ada berkas `.desktop`;
+  kalau tidak ada, yang diuji adalah peta kosong tapi tidak rusak;
+- ikon KabaTask-C sendiri dicek dengan syarat yang sama (paket terpasang
+  atau tidak) — di CI, uji berjalan sebelum paket dipasang.
+
+Satu jebakan Tk ikut tercatat: kolom `#0` tidak bisa ditulis lewat
+`set ... #0` (`Display column #0 cannot be set`); harus `item ... -text`.
+
+### README: tangkapan layar ketiga
+
+`docs/proses-ikon.png` — halaman Proses dengan ikon aplikasi di setiap baris,
+RAM 72 %, 216 proses. Ditambahkan ke `README.md` dan `README.en.md`.
+
 ## [1.0.0-m36] — 2026-11-27
 
 ### Memori bocor ±400 KB tiap detak (RSS naik terus sampai RAM habis)

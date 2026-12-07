@@ -128,6 +128,13 @@ graph.
 
 ![KabaTask-C Performance page](docs/kinerja.png)
 
+**App icons on every row** — each icon comes from the application's `.desktop`
+file (`Icon=`, `Exec=`, `StartupWMClass=`), never guessed from the process name.
+Processes without a `.desktop` entry (daemons, `bash`, system services) get a
+neutral grey window icon, so no row is left without a marker.
+
+![Processes page with app icons](docs/proses-ikon.png)
+
 The screenshots show the Indonesian interface; the EN button renders the same
 layout in English.
 

@@ -118,6 +118,13 @@ proses, bukan RSS yang menghitung pustaka bersama penuh di setiap proses.
 
 ![Halaman Kinerja KabaTask-C](docs/kinerja.png)
 
+**Ikon aplikasi di setiap baris** — ikon diambil dari berkas `.desktop`
+aplikasi (`Icon=`, `Exec=`, `StartupWMClass=`), bukan ditebak dari nama proses.
+Proses tanpa `.desktop` (daemon, `bash`, layanan sistem) memakai ikon netral
+berupa kotak jendela abu-abu, jadi tidak ada baris yang kehilangan penanda.
+
+![Halaman Proses dengan ikon aplikasi](docs/proses-ikon.png)
+
 ---
 
 ## Mengapa versi C

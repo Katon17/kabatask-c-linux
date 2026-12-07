@@ -1,6 +1,11 @@
 name: Rilis
 
-# Dipicu dengan menggeser tag, mis.: git tag v1.0.0-m21 && git push --tags
+# Dipicu dengan menggeser tag, mis.: git tag v1.0.0-m37 && git push --tags
+#
+# `container: ubuntu:22.04` WAJIB. Tanpa itu runner berlabel 22.04 bisa
+# membawa pustaka Tcl dari 24.04 (8.6.16) sementara /usr/share/tcltk-nya dari
+# 22.04 (init.tcl minta 8.6.12) — penyebab bug m32, aplikasi tidak bisa
+# dibuka. Dengan kontainer, pustaka + skrip + glibc (2.35) selalu satu rilis.
 on:
   push:
     tags:
@@ -13,20 +18,13 @@ permissions:
 jobs:
   rilis:
     name: "Bangun .deb & buat Release (Ubuntu 22.04 di kontainer)"
-    # HARUS 22.04, dan harus DI DALAM KONTAINER 22.04:
-    #
-    # 1. glibc. .deb yang dibangun di runner baru menuntut glibc 2.42 dan tidak
-    #    bisa dipasang di Mint 22.3 / Ubuntu 22.04. 22.04 = glibc 2.35.
-    # 2. Tcl/Tk. Runner berlabel "ubuntu-22.04" ternyata bisa membawa pustaka
-    #    Tcl dari rilis lain (8.6.16 dari 24.04) sementara /usr/share/tcltk di
-    #    image-nya dari 22.04 (init.tcl minta "exactly 8.6.12"). Biner dilink
-    #    statis ke 8.6.16 sehingga uji antarmuka gagal. Ini yang membuat
-    #    workflow rilis merah setelah workflow CI diperbaiki — CI sudah memakai
-    #    kontainer, rilis ini belum.
     runs-on: ubuntu-22.04
+    container: ubuntu:22.04
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
-
 
       - name: Tentukan tag dari VERSION
         run: |
@@ -35,36 +33,30 @@ jobs:
 
       - name: Pasang perkakas
         run: |
-          sudo apt-get update -qq
+          apt-get update -qq
           # Harus paket -dev: tanpa tk8.6-dev, build gagal "tk.h: No such file".
-          sudo apt-get install -y --no-install-recommends \
-            build-essential \
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential ca-certificates \
             tcl8.6-dev tk8.6-dev \
             libx11-dev libxext-dev libxss-dev libxft-dev libfontconfig1-dev \
             zlib1g-dev \
             xvfb x11-utils desktop-file-utils
+          echo "--- versi Tcl di kontainer (harus 8.6.12):"
+          dpkg-query -W -f='${Package} ${Version}\n' libtcl8.6 libtk8.6
 
-      - name: Samakan versi skrip Tcl/Tk dengan pustaka yang dilink
-        run: |
-          # Biner membawa Tcl/Tk STATIS; skrip pustakanya (init.tcl, tk.tcl)
-          # dibaca dari sistem dan HARUS satu versi — Tcl menolak yang lain
-          # ("version conflict for package \"Tcl\"").
-          #
-          # Runner bisa punya pustaka Tcl dari rilis lain daripada skripnya.
-          # Langkah ini memasang paket skrip yang seri/persisnya sepadan, lalu
-          # MEMBUKTIKANNYA lewat `kabatask-c --tcl`. Kalau tidak ada paket yang
-          # sepadan, langkah ini gagal dengan sebab terbaca — bukan uji
-          # antarmuka yang gagal dengan pesan Tcl yang membingungkan.
-          make
-          sudo make skrip
-          make tcl-versi
-
+      # Langkah warisan era Tk statis ("make skrip", "make tcl-versi") sudah
+      # DIHAPUS: sejak m31 Tk/Tcl dilink dinamis, jadi skrip pustaka selalu
+      # satu paket dengan pustakanya. Memaksa paket skrip versi tertentu justru
+      # yang dulu membuat aplikasi tidak bisa dibuka (bug m32).
       - name: Uji dulu (jangan merilis yang belum lolos)
         run: |
-          make
+          make CFLAGS="-O2 -std=c11 -Wall -Wextra -Werror -Isrc"
           make cek-glibc
           make test
           make asan
+          make
+          bin/kabatask-c --tcl | grep -q "status        : cocok" || {
+            echo "::error::pustaka dan skrip Tcl tidak cocok"; exit 1; }
           Xvfb :99 -screen 0 1280x800x24 >/dev/null 2>&1 &
           sleep 2
           DISPLAY=:99 make uji-ui
@@ -81,27 +73,45 @@ jobs:
           sha256sum kabatask-c_*_amd64.deb > SHA256.txt
           cat SHA256.txt
 
+      - name: Siapkan catatan rilis
+        run: |
+          # Catatan rilis diambil dari CHANGELOG.md bagian versi ini, supaya
+          # halaman rilis berisi penyebab bug dan angka nyata — bukan sekadar
+          # "lihat CHANGELOG". Kalau bagian itu tidak ditemukan, dipakai
+          # berkas CATATAN-RILIS.md bila ada.
+          VERSI=$(cat VERSION)
+          pakai=""
+          if [ -f CATATAN-RILIS.md ]; then pakai="CATATAN-RILIS.md"
+          elif [ -f "CATATAN-RILIS-${VERSI}.md" ]; then pakai="CATATAN-RILIS-${VERSI}.md"
+          elif grep -q "^## \[${VERSI}\]" CHANGELOG.md; then
+            awk -v v="## [$VERSI]" '
+              index($0, v) == 1 { t = 1 }
+              t && /^## \[/ && index($0, v) != 1 { t = 0 }
+              t' CHANGELOG.md > /tmp/catatan.md
+            pakai="/tmp/catatan.md"
+          fi
+          if [ -n "$pakai" ]; then
+            { echo "## KabaTask-C ${VERSI}"; echo;
+              sed '1{/^## \[/d}' "$pakai" | sed '1{/^$/d}'; echo;
+              echo "### Pasang"; echo '```bash';
+              echo "sudo apt install ./kabatask-c_${VERSI}_amd64.deb";
+              echo '```'; echo;
+              echo "Sidik jari SHA-256 ada di \`SHA256.txt\`."; } > /tmp/rilis.md
+            echo "catatan rilis dari: $pakai"
+          else
+            { echo "## KabaTask-C ${VERSI}"; echo;
+              echo "Lihat CHANGELOG.md untuk rincian perubahan."; } > /tmp/rilis.md
+            echo "::warning::bagian $VERSI tidak ditemukan di CHANGELOG.md"
+          fi
+          echo "--- isi catatan (40 baris pertama):"
+          head -40 /tmp/rilis.md
+
       - name: Buat Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG }}
           name: "KabaTask-C ${{ env.TAG }}"
-          body: |
-            Lihat [CHANGELOG.md](CHANGELOG.md) untuk rincian perubahan.
-
-            Ini rilis **TERBARU** (tidak ditandai *pre-release*), jadi tautan
-            "Latest" di repo selalu menunjuk ke sini.
-
-            ## Pasang
-            ```bash
-            sudo apt install ./kabatask-c_*_amd64.deb
-            kabatask-c --tcl            # pastikan pustaka & skrip Tcl satu versi
-            kabatask-c --periksa
-            kabatask-shortcut pasang    # entri menu + pintasan (tanpa sudo)
-            ```
-
-            Butuh glibc >= 2.34, libtcl8.6, dan libtk8.6 — ketiganya sudah
-            terpasang bawaan di Ubuntu 22.04 / Mint 21 ke atas. Tidak butuh Python.
+          body_path: /tmp/rilis.md
           files: |
             paket/kabatask-c_*_amd64.deb
             paket/SHA256.txt

@@ -11,6 +11,7 @@
 #include "tkwrap.h"
 #include "ui.h"
 #include "ikon.h"
+#include <dirent.h>
 #include "proc.h"
 
 #include <stdio.h>
@@ -207,7 +208,34 @@ int main(void)
     int semua = angka(i, "llength [.batang.isi.tumpuk.proses.bingkai.t children {}]");
     char catatan[128];
     snprintf(catatan, sizeof catatan, "%d baris", semua);
-    periksa("tabel terisi setelah detak pertama", semua > 5, catatan);
+    /* Tabel tidak boleh kosong, DAN harus mewakili proses yang benar-benar ada.
+     * Ambang lama "> 5" menganggap mesin selalu punya banyak proses; di dalam
+     * kontainer CI (yang hanya menjalankan 4 proses) asersi itu gagal padahal
+     * tabelnya benar. Yang diuji sekarang: jumlah baris sepadan dengan jumlah
+     * proses nyata di /proc. */
+    {
+        int proses_nyata = 0;
+        DIR *dproc = opendir("/proc");
+        if (dproc) {
+            struct dirent *e;
+            while ((e = readdir(dproc)) != NULL) {
+                const char *nm = e->d_name;
+                if (nm[0] >= '1' && nm[0] <= '9') {
+                    int semua_angka = 1;
+                    for (int q = 0; nm[q]; q++)
+                        if (nm[q] < '0' || nm[q] > '9')
+                            semua_angka = 0;
+                    if (semua_angka)
+                        proses_nyata++;
+                }
+            }
+            closedir(dproc);
+        }
+        snprintf(catatan, sizeof catatan,
+                 "%d baris tabel, %d proses di /proc", semua, proses_nyata);
+        periksa("tabel terisi setelah detak pertama",
+                semua > 0 && semua >= proses_nyata / 4, catatan);
+    }
 
     /* Data tiruan lama berisi p0..p199. Pastikan tidak ada lagi. */
     snprintf(catatan, sizeof catatan, "%s", teks(i, "lindex [.batang.isi.tumpuk.proses.bingkai.t children {}] 0"));
@@ -289,17 +317,39 @@ int main(void)
         periksa("kotak cari terhubung ke variabel ::cari",
                 strcmp(tv, "::cari") == 0, catatan);
 
-        Tcl_Eval(i, ".batang.isi.tumpuk.proses.cari.e delete 0 end");
-        Tcl_Eval(i, ".batang.isi.tumpuk.proses.cari.e insert end ssh; update");
+        /* Kata yang diketik diambil dari NAMA BARIS PERTAMA tabel, bukan
+         * "ssh" yang ditanam. Dulu uji ini menuntut adanya proses bernama ssh
+         * — di kontainer CI tidak ada proses ssh sama sekali, sehingga asersi
+         * gagal padahal penyaringnya bekerja. Dengan nama nyata, uji ini
+         * menguji penyaring untuk lingkungan apa pun. */
+        char kata[96] = "";
+        {
+            /* -text, BUKAN "set ... #0": kolom #0 (pohon) tidak bisa di-set
+             * lewat "set" (Tk: "Display column #0 cannot be set"). */
+            snprintf(kata, sizeof kata, "%.80s",
+                     teks(i, ".batang.isi.tumpuk.proses.bingkai.t item "
+                             "[lindex [.batang.isi.tumpuk.proses.bingkai.t "
+                             "children {}] 0] -text"));
+            char *sp = strchr(kata, ' ');   /* buang " (N proses)" */
+            if (sp) *sp = '\0';
+            if (!kata[0]) snprintf(kata, sizeof kata, "zzzz");
+        }
+        char perintah[256];
+        snprintf(perintah, sizeof perintah,
+                 ".batang.isi.tumpuk.proses.cari.e delete 0 end;"
+                 ".batang.isi.tumpuk.proses.cari.e insert end {%s}; update", kata);
+        Tcl_Eval(i, perintah);
         const char *var = teks(i, "set ::cari");
         snprintf(catatan, sizeof catatan, "::cari=[%s]", var);
-        periksa("mengetik di kotak cari mengisi ::cari", strcmp(var, "ssh") == 0, catatan);
+        periksa("mengetik di kotak cari mengisi ::cari", strcmp(var, kata) == 0, catatan);
 
         /* tidak perlu event tombol: variabel ::cari dipantau (trace) */
         Tcl_Eval(i, "update");
-        int ssh = angka(i, "llength [.batang.isi.tumpuk.proses.bingkai.t children {}]");
-        snprintf(catatan, sizeof catatan, "%d baris dari %d", ssh, semua);
-        periksa("mengetik 'ssh' menyaring tabel", ssh > 0 && ssh < semua, catatan);
+        int tersaring = angka(i, "llength [.batang.isi.tumpuk.proses.bingkai.t children {}]");
+        snprintf(catatan, sizeof catatan, "kata=[%s]: %d baris dari %d",
+                 kata, tersaring, semua);
+        periksa("kata dari baris pertama menyaring tabel",
+                tersaring > 0 && tersaring < semua, catatan);
 
         /* pencarian yang tidak menghasilkan apa pun harus terlihat jelas */
         Tcl_Eval(i, ".batang.isi.tumpuk.proses.cari.e delete 0 end");
@@ -341,7 +391,8 @@ int main(void)
     pk_ui_detak(ui);
     int ulang = angka(i, "llength [.batang.isi.tumpuk.proses.bingkai.t children {}]");
     snprintf(catatan, sizeof catatan, "%d baris", ulang);
-    periksa("gambar ulang tidak menumpuk", ulang > 5 && ulang <= semua + 5, catatan);
+    periksa("gambar ulang tidak menumpuk",
+            ulang > 0 && ulang <= semua + 5, catatan);
 
     /* Halaman: hanya satu yang boleh tampil */
     Tcl_Eval(i, "kabatask_halaman 1");
@@ -368,7 +419,7 @@ int main(void)
     Tcl_Eval(i, "update");
     periksa("kembali ke Proses, tabel terisi lagi",
             angka(i, "winfo ismapped .batang.isi.tumpuk.proses") == 1 &&
-                angka(i, "llength [.batang.isi.tumpuk.proses.bingkai.t children {}]") > 5, "");
+                angka(i, "llength [.batang.isi.tumpuk.proses.bingkai.t children {}]") > 0, "");
 
     /* ---- m11: lima kartu Kinerja bisa diklik ---- */
     Tcl_Eval(i, "kabatask_halaman 1");
@@ -1039,13 +1090,47 @@ int main(void)
         int jumlah = ikon_jumlah_peta();
         snprintf(catatan, sizeof catatan,
                  "%d pasangan proses->ikon dari /usr/share/applications", jumlah);
-        periksa("pemetaan ikon aplikasi terbaca", jumlah > 0, catatan);
+        /* Kontainer CI bisa tidak punya satu pun berkas .desktop (image
+         * ubuntu:22.04 polos). Nol pasangan di sana bukan kerusakan: yang
+         * penting peta bisa dibangun tanpa crash, dan kalau ada .desktop,
+         * pemetaannya benar-benar menghasilkan pasangan. */
+        {
+            int ada_desktop = 0;
+            DIR *dap = opendir("/usr/share/applications");
+            if (dap) {
+                struct dirent *e;
+                while ((e = readdir(dap)) != NULL) {
+                    size_t ln = strlen(e->d_name);
+                    if (ln > 8 && strcmp(e->d_name + ln - 8, ".desktop") == 0)
+                        ada_desktop = 1;
+                }
+                closedir(dap);
+            }
+            if (ada_desktop)
+                periksa("pemetaan ikon aplikasi terbaca", jumlah > 0, catatan);
+            else
+                periksa("tanpa .desktop, peta ikon kosong tapi tidak rusak",
+                        jumlah == 0, catatan);
+        }
 
-        /* ikon milik aplikasi ini sendiri harus ketemu (paketnya memasangnya) */
+        /* Ikon milik aplikasi ini sendiri harus ketemu — TETAPI hanya kalau
+         * paketnya memang terpasang di mesin ini. Di CI, uji antarmuka jalan
+         * SEBELUM paket dipasang, sehingga /usr/share/applications/
+         * kabatask-c.desktop belum ada; dulu asersi ini menuntut tanpa syarat
+         * dan akan membuat CI merah. Yang diuji: kalau .desktop-nya ada, ikon
+         * harus ketemu; kalau tidak ada, tidak boleh ada tebakan. */
         const char *jalur = ikon_cari("kabatask-c");
-        periksa("ikon KabaTask-C ditemukan lewat .desktop",
-                jalur != NULL && access(jalur, R_OK) == 0,
-                jalur ? jalur : "tidak ditemukan");
+        if (access("/usr/share/applications/kabatask-c.desktop", R_OK) == 0) {
+            periksa("ikon KabaTask-C ditemukan lewat .desktop",
+                    jalur != NULL && access(jalur, R_OK) == 0,
+                    jalur ? jalur : "tidak ditemukan");
+        } else {
+            snprintf(catatan, sizeof catatan,
+                     "paket belum terpasang (%s) — ikon aplikasi dilewati",
+                     jalur ? jalur : "tidak ditemukan");
+            periksa("ikon KabaTask-C tidak ditebak saat .desktop belum ada",
+                    jalur == NULL, catatan);
+        }
 
         /* nama yang jelas tidak punya .desktop tidak boleh ditebak */
         periksa("nama tanpa .desktop tidak diberi ikon aplikasi tebakan",

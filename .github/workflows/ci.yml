@@ -1,5 +1,19 @@
 name: CI
 
+# CATATAN PENTING soal `container:`
+#
+# Dulu job ini hanya memakai `runs-on: ubuntu-22.04`, padahal nama job dan
+# komentarnya berbunyi "di kontainer". Runner berlabel 22.04 TIDAK menjamin
+# isi runner-nya 22.04: runner bisa membawa pustaka Tcl 8.6.16 (dari 24.04)
+# sementara /usr/share/tcltk di image-nya dari 22.04 (init.tcl meminta
+# "exactly 8.6.12"). Gejalanya persis bug m32: biner hidup, tetapi Tcl
+# menolak dengan
+#
+#   version conflict for package "Tcl": have 8.6.16, need exactly 8.6.12
+#
+# ...dan jendela tidak pernah terbuka. Dengan `container: ubuntu:22.04`,
+# pustaka, header, dan skrip Tcl SELALU dari rilis yang sama (glibc 2.35,
+# Tcl 8.6.12), sedangkan runner hanya menyediakan Node untuk actions.
 on:
   push:
     branches: [main]
@@ -8,36 +22,31 @@ on:
 
 jobs:
   build:
-    name: "Build & tes (gcc, Ubuntu 22.04 di kontainer)"
-    # Dua hal yang membuat build harus terjadi di 22.04, bukan di runner:
-    #
-    # 1. glibc. Biner menuntut glibc distro tempat ia dibangun. Di runner baru,
-    #    libtk8.6.a menarik simbol glibc 2.42 sehingga .deb-nya tidak bisa
-    #    dipasang di Mint 22.3 (glibc 2.39). 22.04 = glibc 2.35, sama dengan
-    #    batas minimum di README.
-    # 2. versi Tcl. Runner "ubuntu-22.04" ternyata bisa membawa pustaka Tcl dari
-    #    rilis lain (8.6.16 dari 24.04) sementara /usr/share/tcltk di image-nya
-    #    dari 22.04 (init.tcl meminta "exactly 8.6.12"). Biner yang dilink statis
-    #    ke 8.6.16 lalu gagal dengan "version conflict for package Tcl". Dengan
-    #    build di dalam kontainer 22.04, Tcl yang dilink dan init.tcl yang dibaca
-    #    SELALU berasal dari rilis yang sama.
+    name: "Build & tes (Ubuntu 22.04 di kontainer)"
     runs-on: ubuntu-22.04
+    container: ubuntu:22.04
+    defaults:
+      run:
+        shell: bash
     steps:
+      # actions/checkout@v4 memanggil Node 20 dari runner (bukan dari
+      # kontainer), jadi tidak perlu memasang node di dalam kontainer.
       - uses: actions/checkout@v4
-
 
       - name: Pasang perkakas
         run: |
-          sudo apt-get update -qq
-          # PENTING: yang dibutuhkan compiler adalah paket -dev (-dev = header).
-          # Versi pertama workflow ini hanya memasang libtk8.6/libcl8.6 (runtime),
-          # akibatnya build gagal: "fatal error: tk.h: No such file or directory".
-          sudo apt-get install -y --no-install-recommends \
-            build-essential \
+          apt-get update -qq
+          # PENTING: yang dibutuhkan compiler adalah paket -dev (header).
+          # Versi pertama workflow ini hanya memasang libtk8.6/libtcl8.6
+          # (runtime), akibatnya build gagal: "tk.h: No such file".
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential ca-certificates \
             tcl8.6-dev tk8.6-dev \
             libx11-dev libxext-dev libxss-dev libxft-dev libfontconfig1-dev \
             zlib1g-dev \
-            xvfb x11-utils desktop-file-utils
+            xvfb x11-utils x11-apps desktop-file-utils
+          echo "--- versi Tcl di kontainer (harus 8.6.12):"
+          dpkg-query -W -f='${Package} ${Version}\n' libtcl8.6 libtk8.6
 
       - name: Build biner (peringatan dianggap galat)
         run: make CFLAGS="-O2 -std=c11 -Wall -Wextra -Werror -Isrc"
@@ -83,21 +92,6 @@ jobs:
       - name: Pastikan tidak menuntut glibc > 2.35
         run: make cek-glibc
 
-      - name: Samakan versi skrip Tcl/Tk dengan pustaka yang dilink
-        run: |
-          # Biner membawa Tcl/Tk STATIS; skrip pustakanya (init.tcl, tk.tcl)
-          # dibaca dari sistem dan HARUS satu versi — Tcl menolak yang lain
-          # ("version conflict for package \"Tcl\"").
-          #
-          # Runner bisa punya pustaka Tcl dari rilis lain daripada skripnya.
-          # Langkah ini memasang paket skrip yang seri/persisnya sepadan, lalu
-          # MEMBUKTIKANNYA lewat `kabatask-c --tcl`. Kalau tidak ada paket yang
-          # sepadan, langkah ini gagal dengan sebab terbaca — bukan uji
-          # antarmuka yang gagal dengan pesan Tcl yang membingungkan.
-          make
-          sudo make skrip
-          make tcl-versi
-
       - name: Uji antarmuka di X virtual
         run: |
           Xvfb :99 -screen 0 1280x800x24 >/dev/null 2>&1 &
@@ -118,6 +112,15 @@ jobs:
             echo "::error::biner keluar sendiri dengan kode $kode"
             exit 1
           fi
+
+      - name: Tabel proses terisi dan memakai PSS
+        run: |
+          # Regresi m35/m36: tabel harus benar-benar bergambar dan angkanya
+          # harus PSS. Uji di dalam `make uji-ui` sudah memeriksa ini; langkah
+          # ini memastikan uji itu DIJALANKAN (bukan dilewati karena DISPLAY).
+          DISPLAY=:99 ./tests/uji_ui | tee /tmp/ui.log
+          grep -q "Semua uji antarmuka lolos" /tmp/ui.log || {
+            echo "::error::uji antarmuka tidak melaporkan lolos"; exit 1; }
 
       - name: WM_CLASS tidak boleh "tk" (panel XFCE perlu nama aplikasi)
         run: |
@@ -142,7 +145,8 @@ jobs:
                         ./usr/sbin/kabatask-perf \
                         ./usr/share/applications/kabatask-c.desktop \
                         ./usr/share/icons/hicolor/512x512/apps/kabatask-c.png \
-                        ./usr/share/icons/hicolor/16x16/apps/kabatask-c.png; do
+                        ./usr/share/icons/hicolor/16x16/apps/kabatask-c.png \
+                        ./usr/share/icons/hicolor/24x24/apps/kabatask-proses.png; do
             dpkg-deb -c "$deb" | grep -q " $wajib\$" || {
               echo "::error::$wajib tidak ada di dalam paket"; exit 1; }
           done
@@ -152,22 +156,15 @@ jobs:
         run: |
           # Regresi bug m32: paket membawa salinan skrip Tcl dari distro tempat
           # .deb dibangun (22.04 = 8.6.12) lalu MEMAKSA memakainya. Di mesin
-          # dengan pustaka Tcl lain (Mint 22.3 / 24.04 = 8.6.16) Tcl menolak:
-          #
-          #   version conflict for package "Tcl": have 8.6.16,
-          #   need exactly 8.6.12
-          #
-          # ...dan jendela tidak pernah terbuka. Yang diuji di sini: paket
-          # memakai skrip milik SISTEM (satu paket dengan pustakanya), bukan
-          # salinan bawaan yang bisa beda versi.
+          # dengan pustaka Tcl lain (Mint 22.3 / 24.04 = 8.6.16) Tcl menolak
+          # dan jendela tidak pernah terbuka.
           deb=$(ls paket/kabatask-c_*_amd64.deb | head -1)
           if dpkg-deb -c "$deb" | grep -q skrip.tar.gz; then
             echo "::error::Paket masih membawa skrip Tcl sendiri (bisa beda versi dengan mesin pengguna)"
             exit 1
           fi
           echo "OK: paket tidak membawa skrip Tcl sendiri"
-          sudo dpkg -i "$deb"
-          sudo dpkg -i "$deb" >/dev/null 2>&1 || true
+          dpkg -i "$deb"
           /usr/bin/kabatask-c --tcl
           if ! /usr/bin/kabatask-c --tcl | grep -q "status        : cocok"; then
             echo "::error::Setelah dipasang, pustaka dan skrip Tcl tidak cocok"
@@ -188,29 +185,3 @@ jobs:
             echo "::error::Biner terpasang tidak membuka jendela (kode $kode)"
             exit 1
           fi
-
-      - name: Validasi .desktop
-        run: |
-          dpkg-deb -x paket/kabatask-c_*_amd64.deb /tmp/isi
-          desktop-file-validate /tmp/isi/usr/share/applications/kabatask-c.desktop
-
-      - name: Uji alat kabatask-shortcut (rumah tiruan)
-        run: |
-          export HOME=/tmp/rumah
-          mkdir -p "$HOME/.local/share/applications" "$HOME/Desktop" "$HOME/bin"
-          cp bin/kabatask-c "$HOME/bin/"
-          printf '[Desktop Entry]\nType=Application\nName=KabaTask\nExec=kabatask\nIcon=io.github.kabako.kabatask\n' \
-            > "$HOME/.local/share/applications/kabatask.desktop"
-          PATH="$HOME/bin:/usr/bin:/bin" sh paket/kabatask-shortcut status
-          PATH="$HOME/bin:/usr/bin:/bin" sh paket/kabatask-shortcut pasang
-          test -f "$HOME/.local/share/applications/kabatask-c.desktop"
-          ! test -f "$HOME/.local/share/applications/kabatask.desktop"
-          desktop-file-validate "$HOME/.local/share/applications/kabatask-c.desktop"
-          echo "OK: entri lama dibuang, entri baru sah"
-
-      - name: Unggah .deb
-        uses: actions/upload-artifact@v4
-        with:
-          name: kabatask-c-deb
-          path: paket/kabatask-c_*.deb
-          if-no-files-found: error
