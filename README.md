@@ -13,7 +13,7 @@ Proses / Kinerja / Tentang, kartu ringkasan, tabel proses, dan grafik 60 detik.
 
 | | |
 |---|---|
-| **Versi** | `1.0.0-m25` |
+| **Versi** | `1.0.0-m26` |
 | **Lisensi** | MIT |
 | **Bahasa** | C11 (tanpa pustaka pihak ketiga) |
 | **Dependensi runtime** | `libc6`, `libfreetype6`, `libfontconfig1`, `libx11-6` — itu saja |
@@ -43,12 +43,12 @@ Proses / Kinerja / Tentang, kartu ringkasan, tabel proses, dan grafik 60 detik.
 
 ## Pasang
 
-Unduh `kabatask-c_1.0.0-m25_amd64.deb` dari halaman
+Unduh `kabatask-c_1.0.0-m26_amd64.deb` dari halaman
 [Releases](https://github.com/Katon17/kabatask-c/releases), lalu **klik dua kali**
 (GDebi) atau:
 
 ```bash
-sudo apt install ./kabatask-c_1.0.0-m25_amd64.deb
+sudo apt install ./kabatask-c_1.0.0-m26_amd64.deb
 ```
 
 Periksa:
@@ -422,7 +422,7 @@ sudo fuser -v /var/lib/dpkg/lock-frontend
 Paket tidak lengkap — `/usr/lib/kabatask-c/skrip.tar.gz` hilang. Pasang ulang:
 
 ```bash
-sudo apt install --reinstall ./kabatask-c_1.0.0-m25_amd64.deb
+sudo apt install --reinstall ./kabatask-c_1.0.0-m26_amd64.deb
 ```
 </details>
 
@@ -459,6 +459,7 @@ Tabel m6 → m21 ada di [CHANGELOG.md](CHANGELOG.md). Tiga yang terakhir:
 
 | Versi | Isi |
 | ----- | --- |
+| `1.0.0-m26` | **RSS dan PSS dijamin dari proses yang sama.** Folder `/proc/<pid>` dibuka `O_PATH` lalu dibaca lewat `openat()`, dan inode-nya (`stat_ino`) dicocokkan; hasil PSS dibuang kalau PID sudah didaur ulang. Sekaligus dua asersi uji diperbaiki — CI merah karena uji menuntut "selalu ada PSS dalam satu detak" (padahal dengan anggaran 48 dari 160 proses itu tidak dijamin) dan membandingkan PSS dengan RSS dari dua pembacaan berbeda. |
 | `1.0.0-m25` | **Dialog "Application Error" saat mengetik di kotak cari sudah hilang.** `proc kabatask_petunjuk {}` tidak menerima argumen, padahal Tcl memanggil callback `trace variable` dengan tiga argumen — setiap perubahan `::cari` gagal dengan `wrong # args` dan Tk memunculkan kotak galat yang membekukan aplikasi. Prosedurnya sekarang `{args}` dan tidak lagi dipanggil dari trace (cukup dari penggambar). Selain itu galat latar tidak lagi menjadi dialog sama sekali: diganti `bgerror` yang menulis pesannya di bilah status, jadi salah ketik di skrip tidak bisa mengunci aplikasi. |
 | `1.0.0-m24` | **Kolom Memori sekarang memakai PSS, bukan RSS.** RSS menghitung setiap halaman pustaka bersama (libc, libX11, GTK) penuh di semua proses yang memakainya — empat proses yang sama-sama memuat libc 2 MB melaporkan 8 MB padahal RAM-nya hanya 2 MB. PSS membagi halaman bersama ke tiap pemakainya, sehingga jumlah kolom memori seluruh proses = RAM yang benar-benar terpakai. Diukur di mesin ini: 4 proses Python → RSS 55,9 MB vs PSS 37,3 MB, jadi **18,6 MB (33%) dulu dihitung dobel**. PSS dibaca bergiliran (48 proses per detak, simpanan antar-detak supaya angka tidak berkedip), jadi aplikasi tetap ringan; kepala kolom bisa diklik untuk menghitung ulang seluruh tabel sekaligus. Sekalian diperbaiki: label petunjuk "Cari nama atau PID" tidak lagi menutupi teks yang diketik. |
 | `1.0.0-m23` | **Kotak cari akhirnya menyaring.** Entry-nya tidak punya `-textvariable`, jadi `$::cari` yang dibaca penyaring tidak pernah terisi — bisa diketik, tidak berefek. Kini terhubung ke `::cari` lewat `trace`, sehingga mengetik, menempel, menghapus, dan huruf besar semuanya menyaring (dulu hanya `<KeyRelease>`). Bilah status menyebut jumlah hasil (`· cari sys: 4 cocok`) supaya pencarian tanpa hasil terlihat jelas, dan **Esc** mengosongkan kotak. Uji lama ikut diperbaiki: dulu ia menyetel `::cari` langsung sehingga lolos walau kotaknya rusak. |

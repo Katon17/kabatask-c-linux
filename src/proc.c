@@ -104,18 +104,61 @@ double pk_system_cpu_pct(unsigned long long total_a, unsigned long long idle_a,
     return busy;
 }
 
+/* Pegang folder /proc/<pid> supaya isinya tidak bisa berpindah proses.
+ *
+ * PID hanyalah nomor dan bisa dipakai ulang. Yang TIDAK dipakai ulang adalah
+ * inode folder /proc/<pid>. Dengan membuka foldernya sebagai O_PATH lalu
+ * membaca berkas di dalamnya lewat openat(), seluruh pembacaan (stat, smaps)
+ * dijamin mengenai proses yang sama — walaupun prosesnya mati dan PID-nya
+ * didaur ulang di tengah jalan.
+ *
+ * (pidfd_open() TIDAK bisa dipakai untuk ini: /proc/self/fd/<pidfd> adalah
+ * anon inode, bukan folder, sehingga "/proc/self/fd/3/stat" tidak ada.
+ * Sudah dicoba dan gagal — karena itu jalurnya O_PATH + openat.)
+ *
+ * Mengembalikan fd folder, atau -1 kalau prosesnya tidak bisa dibuka.
+ * *ino diisi inode folder (penanda proses) kalau tidak NULL. */
+static int pegang_proses(pid_t pid, unsigned long long *ino)
+{
+    if (ino)
+        *ino = 0;
+    char jalur[64];
+    snprintf(jalur, sizeof jalur, "/proc/%d", (int)pid);
+    int fd = open(jalur, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    if (ino) {
+        struct stat st;
+        if (fstat(fd, &st) == 0)
+            *ino = (unsigned long long)st.st_ino;
+    }
+    return fd;
+}
+
 int pk_read_proc(pid_t pid, struct pk_proc *out)
 {
-    char path[64];
-    snprintf(path, sizeof path, "/proc/%d/stat", (int)pid);
-
-    FILE *f = fopen(path, "r");
-    if (!f)
+    unsigned long long ino = 0;
+    int fd_proses = pegang_proses(pid, &ino);
+    FILE *f = NULL;
+    if (fd_proses >= 0) {
+        int fd = openat(fd_proses, "stat", O_RDONLY | O_CLOEXEC);
+        if (fd >= 0) {
+            f = fdopen(fd, "r");
+            if (!f)
+                close(fd);
+        }
+    }
+    if (!f) {
+        if (fd_proses >= 0)
+            close(fd_proses);
         return -1;
+    }
 
     char buf[BUF];
     if (!fgets(buf, sizeof buf, f)) {
         fclose(f);
+        if (fd_proses >= 0)
+            close(fd_proses);
         return -1;
     }
     fclose(f);
@@ -124,8 +167,11 @@ int pk_read_proc(pid_t pid, struct pk_proc *out)
      * jadi cari kurung tutup TERAKHIR, bukan yang pertama. */
     char *l = strchr(buf, '(');
     char *r = strrchr(buf, ')');
-    if (!l || !r || r < l)
+    if (!l || !r || r < l) {
+        if (fd_proses >= 0)
+            close(fd_proses);
         return -1;
+    }
 
     size_t nlen = (size_t)(r - l - 1);
     if (nlen >= PK_NAME_MAX)
@@ -163,34 +209,45 @@ int pk_read_proc(pid_t pid, struct pk_proc *out)
     }
 
     out->pid = pid;
+    out->stat_ino = ino;        /* penanda proses, untuk mencocokkan PSS */
     {
         struct stat st;
-        if (stat(path, &st) == 0)
+        if (fstat(fd_proses, &st) == 0)
             snprintf(out->user, sizeof out->user, "%s", nama_pengguna(st.st_uid));
         else
             out->user[0] = '\0';
     }
+    close(fd_proses);
     out->pss = 0;
     out->cpu = 0.0;
     out->mem_pct = 0.0;
     return field > 24 ? 0 : -1;
 }
 
-unsigned long long pk_read_pss(pid_t pid)
+unsigned long long pk_read_pss_ino(pid_t pid, unsigned long long *ino)
 {
-    char path[64];
-    snprintf(path, sizeof path, "/proc/%d/smaps_rollup", (int)pid);
+    if (ino)
+        *ino = 0;
+    unsigned long long ino_dir = 0;
+    int fd_proses = pegang_proses(pid, &ino_dir);
+    if (fd_proses < 0)
+        return 0;
+    if (ino)
+        *ino = ino_dir;
 
     /* read() langsung, bukan fopen/fgets: smaps_rollup untuk proses besar bisa
      * puluhan ribu baris, dan Pss: selalu berada dekat awal (sesudah Rss:).
-     * Kita hanya perlu satu baris, jadi baca per 4 KB lalu berhenti. */
-    int fd = open(path, O_RDONLY | O_CLOEXEC);
-    if (fd < 0)
+     * Kita hanya perlu satu baris, jadi baca per 8 KB lalu berhenti. */
+    int fd = openat(fd_proses, "smaps_rollup", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        close(fd_proses);
         return 0;
+    }
 
     static char buf[8192];
     ssize_t n = read(fd, buf, sizeof buf - 1);
     close(fd);
+    close(fd_proses);
     if (n <= 0)
         return 0;
     buf[n] = '\0';
@@ -210,6 +267,11 @@ unsigned long long pk_read_pss(pid_t pid)
             baris++;
     }
     return pss;
+}
+
+unsigned long long pk_read_pss(pid_t pid)
+{
+    return pk_read_pss_ino(pid, NULL);
 }
 
 /* -------------------------------------------------------------------------
@@ -243,7 +305,13 @@ int pk_pss_penuh(struct pk_proc *arr, int n)
 {
     int dapat = 0;
     for (int i = 0; i < n; i++) {
-        unsigned long long p = pk_read_pss(arr[i].pid);
+        unsigned long long ino = 0;
+        unsigned long long p = pk_read_pss_ino(arr[i].pid, &ino);
+        /* Proses bisa berakhir dan PID-nya didaur ulang. Kalau inode sudah
+         * berbeda, angka itu milik proses LAIN: jangan disimpan. Lebih baik
+         * kolom memori memakai RSS yang sudah ada. */
+        if (arr[i].stat_ino && ino && arr[i].stat_ino != ino)
+            p = 0;
         arr[i].pss = p;                 /* 0 = tidak boleh dibaca; pemanggil pakai RSS */
         if (p)
             dapat++;
@@ -352,7 +420,14 @@ int pk_scan(struct pk_proc *arr, int max, struct pk_system *sys)
         int maks = pss_per_detak < n ? pss_per_detak : n;
         for (int k = 0; k < maks; k++) {
             int i = (pss_penanda + k) % n;
-            arr[i].pss = pk_read_pss(arr[i].pid);
+            unsigned long long ino = 0;
+            unsigned long long p = pk_read_pss_ino(arr[i].pid, &ino);
+            /* Inode berbeda = PID sudah didaur ulang sejak stat dibaca. Angka
+             * PSS itu milik proses lain, jadi jangan dipakai: biarkan 0 dan
+             * pemanggil memakai RSS yang masih segar. */
+            if (arr[i].stat_ino && ino && arr[i].stat_ino != ino)
+                p = 0;
+            arr[i].pss = p;
         }
         pss_penanda = (pss_penanda + maks) % n;
     }

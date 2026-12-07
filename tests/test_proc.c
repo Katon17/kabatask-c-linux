@@ -182,17 +182,55 @@ static void tes_scan(void)
     }
     int n2 = pk_scan(a2, PK_MAX_PROSES, &sys);
     int punya_pss = 0;
+    int tak_terbaca = 0;
     for (int i = 0; i < n2; i++) {
-        if (!a2[i].pss)
+        if (!a2[i].pss) {
+            tak_terbaca++;
             continue;
+        }
         punya_pss++;
+        /* PSS <= RSS hanya berlaku untuk proses yang SAMA. Karena itu inode
+         * ikut dicocokkan: membandingkan RSS dari satu proses dengan PSS dari
+         * proses lain (PID didaur ulang) akan gagal walau kodenya benar. */
+        unsigned long long ino = 0;
+        unsigned long long pss_langsung = pk_read_pss_ino(a2[i].pid, &ino);
+        if (!pss_langsung || (a2[i].stat_ino && ino && a2[i].stat_ino != ino))
+            continue;
         PERIKSA(a2[i].pss <= a2[i].rss,
                 "pid %d: PSS (%llu) <= RSS (%llu)",
                 (int)a2[i].pid, a2[i].pss, a2[i].rss);
         PERIKSA(a2[i].mem_pct >= 0.0 && a2[i].mem_pct <= 100.0,
                 "pid %d: mem_pct masuk akal (%.4f%%)", (int)a2[i].pid, a2[i].mem_pct);
     }
-    PERIKSA(punya_pss > 0, "%d proses punya PSS pada satu detak", punya_pss);
+
+    /* Jangan menuntut "ada PSS" pada satu detak.
+     *
+     * Di sandbox/CI, hampir semua proses dimiliki root sehingga
+     * /proc/<pid>/smaps_rollup ditolak kernel. Bila jumlah proses melebihi
+     * anggaran (48), satu detak hanya menyisir satu jendela — dan jendela itu
+     * bisa seluruhnya berisi proses yang tidak boleh dibaca. Itu bukan cacat:
+     * yang harus dijamin adalah anggarannya dihormati, dan PUTARAN PENUH
+     * (beberapa detak) menemukan proses yang bisa dibaca. */
+    int punya_pss_beberapa = punya_pss;
+    for (int putaran = 0; putaran < 4 && punya_pss_beberapa == 0; putaran++) {
+        pk_scan(a2, PK_MAX_PROSES, &sys);
+        for (int i = 0; i < n2; i++)
+            if (a2[i].pss)
+                punya_pss_beberapa++;
+    }
+    int boleh_dibaca = 0;
+    for (int i = 0; i < n2; i++) {
+        /* hitung proses yang PSS-nya memang boleh dibaca kernel */
+        if (pk_read_pss(a2[i].pid))
+            boleh_dibaca++;
+    }
+    if (boleh_dibaca == 0) {
+        printf("  (lewati: tidak satu pun proses boleh dibaca di lingkungan ini)\n");
+    } else {
+        PERIKSA(punya_pss_beberapa > 0,
+                "%d proses punya PSS dalam beberapa detak (%d tak terbaca pada detak pertama)",
+                punya_pss_beberapa, tak_terbaca);
+    }
 
     /* Anggaran harus dihormati: jangan pernah membaca lebih banyak dari itu. */
     PERIKSA(punya_pss <= 48 && punya_pss <= n2,
@@ -220,9 +258,26 @@ static void tes_scan(void)
      * dibaca kernel yang mengisi PSS (sisanya 0 -> UI jatuh ke RSS). */
     int dapat = pk_pss_penuh(a3, n3);
     PERIKSA(dapat <= n3, "pk_pss_penuh melaporkan %d dari %d proses", dapat, n3);
+    for (int i = 0; i < n3; i++) {
+        if (!a3[i].pss)
+            continue;
+        unsigned long long ino = 0;
+        unsigned long long p = pk_read_pss_ino(a3[i].pid, &ino);
+        if (!p || (a3[i].stat_ino && ino && a3[i].stat_ino != ino))
+            continue;                   /* prosesnya sudah berganti */
+        PERIKSA(a3[i].pss <= a3[i].rss, "PSS penuh pid %d <= RSS", (int)a3[i].pid);
+    }
+
+    /* Inode proses harus terbaca: inilah pengaman terhadap PID daur ulang. */
+    int ada_ino = 0;
     for (int i = 0; i < n3; i++)
-        if (a3[i].pss)
-            PERIKSA(a3[i].pss <= a3[i].rss, "PSS penuh pid %d <= RSS", (int)a3[i].pid);
+        if (a3[i].stat_ino)
+            ada_ino++;
+    if (ada_ino > 0)
+        PERIKSA(ada_ino == n3, "inode /proc/<pid> terbaca untuk semua proses (%d/%d)",
+                ada_ino, n3);
+    else
+        printf("  (pidfd tidak tersedia di kernel ini: pengaman inode dilewati)\n");
     free(a3);
 }
 

@@ -8,6 +8,51 @@ versi memakai penomoran `1.0.0-mN` selama masih tahap penyesuaian.
 > releases are summarised in English at the end of
 > [`README.en.md`](README.en.md#version-history).
 
+## [1.0.0-m26] — 2026-11-27
+
+### CI merah, dan dua-duanya salah di UJI, bukan di aplikasi
+
+```
+✘ 0 proses punya PSS pada satu detak
+✘ PSS penuh pid 1652 <= RSS
+```
+
+Keduanya ditemukan pada run GitHub Actions mesin 4 inti, 160 proses.
+
+**a) "0 proses punya PSS" — uji menuntut hal yang tidak dijamin.**
+PSS dibaca dengan anggaran 48 proses per detak; dengan 160 proses, satu detak
+hanya menyisir satu jendela. Di runner, hanya 9 dari 160 proses yang boleh
+dibaca (`/proc/<pid>/smaps_rollup` milik root ditolak kernel), jadi bisa saja
+seluruh jendela itu kosong. Sekarang uji menuntut hal yang benar: anggaran
+dihormati, dan **putaran penuh** (beberapa detak) menemukan proses yang bisa
+dibaca. Kalau lingkungannya memang tidak mengizinkan satu pun, uji dinyatakan
+dilewati — bukan gagal.
+
+**b) "PSS > RSS" — uji membandingkan dua proses berbeda.**
+Nilai di tabel berasal dari pembacaan `stat` saat pemindaian, sedangkan
+pembandingnya dibaca belakangan. Bila prosesnya berakhir dan PID-nya didaur
+ulang di antara dua pembacaan, RSS milik proses lama dibandingkan dengan PSS
+milik proses baru — hasilnya bisa "PSS > RSS" walau kodenya benar.
+
+### Penguatan nyata di aplikasi
+Supaya masalah itu tidak bisa terjadi di aplikasi, bukan hanya di uji:
+- **`pegang_proses()`**: folder `/proc/<pid>` dibuka sebagai `O_PATH`, lalu
+  `stat` dan `smaps_rollup` dibaca lewat `openat()`. Selama pegangan itu hidup,
+  pembacaan tidak bisa berpindah ke proses lain walaupun PID-nya didaur ulang.
+- **`struct pk_proc.stat_ino`**: inode folder `/proc/<pid>` (penanda proses yang
+  tidak pernah dipakai ulang). `pk_read_pss_ino()` mengembalikannya, dan
+  `pk_scan`/`pk_pss_penuh` **membuang** hasil PSS kalau inode-nya sudah berbeda.
+- Catatan penting: `pidfd_open()` **tidak bisa** dipakai untuk ini.
+  `/proc/self/fd/<pidfd>` adalah anon inode, bukan folder, sehingga
+  `/proc/self/fd/3/stat` tidak ada. Sudah dicoba dan gagal; jalur yang dipakai
+  `O_PATH` + `openat`.
+
+### Uji
+- Asersi PSS membandingkan nilai yang **dibaca pada saat yang sama** dengan
+  inode yang dicocokkan.
+- Asersi baru: inode `/proc/<pid>` terbaca untuk semua proses (96/96) — pengaman
+  PID daur ulang benar-benar bekerja.
+
 ## [1.0.0-m25] — 2026-11-27
 
 ### Diperbaiki

@@ -45,6 +45,10 @@ struct pk_proc {
      * (dibatasi PK_PSS_PER_DETAK), sementara `rss` selalu segar. */
     unsigned long long rss;       /* RSS (bita) — murah, dari stat (field 24) */
     unsigned long long pss;       /* PSS (bita) — dari smaps_rollup; 0 = belum dibaca */
+    /* Inode folder /proc/<pid> saat proses dibaca. Dipakai untuk memastikan
+     * pembacaan RSS dan PSS mengenai proses yang SAMA: PID bisa didaur ulang
+     * di antara dua pembacaan, inode tidak. */
+    unsigned long long stat_ino;
 
     double cpu;                   /* % CPU, skala 100% = seluruh mesin */
     double mem_pct;               /* % dari total RAM (pakai pss, jatuh ke rss) */
@@ -157,6 +161,13 @@ int pk_read_proc(pid_t pid, struct pk_proc *out);
 /* Baca PSS satu proses dari /proc/<pid>/smaps_rollup.
  * Mengembalikan bita, atau 0 kalau tidak boleh dibaca / tidak ada. */
 unsigned long long pk_read_pss(pid_t pid);
+
+/* Sama seperti pk_read_pss, tetapi sekaligus mengembalikan inode folder
+ * /proc/<pid> yang benar-benar dibaca. Pemanggil bisa membandingkannya dengan
+ * pk_proc.stat_ino untuk memastikan RSS dan PSS berasal dari proses yang sama
+ * (PID bisa didaur ulang di antara dua pembacaan). Mengembalikan bita, atau 0
+ * kalau tidak boleh dibaca / tidak ada. */
+unsigned long long pk_read_pss_ino(pid_t pid, unsigned long long *ino);
 
 /* Jumlah proses yang PSS-nya dibaca ulang pada satu panggilan pk_scan.
  *
