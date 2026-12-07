@@ -23,4 +23,26 @@ char *tk_susun(const char *potongan[], int jumlah);
 /* Lolos-kan teks supaya aman dipakai di dalam {} Tcl. */
 const char *tk_aman(const char *teks, char *buf, int len);
 
+/* Cari folder pustaka skrip Tcl/Tk yang COCOK dengan versi yang dilink statis.
+ *
+ * Kenapa perlu: biner ini membawa Tcl/Tk sendiri (dilink statis), tetapi skrip
+ * pustakanya (init.tcl, tk.tcl) tetap dibaca dari sistem. Kalau keduanya
+ * berbeda versi, Tcl menolak mentah-mentah:
+ *
+ *   version conflict for package "Tcl": have 8.6.16, need exactly 8.6.12
+ *   (file "/usr/share/tcltk/tcl8.6/init.tcl" line 19)
+ *
+ * Itu pernah terjadi di runner GitHub (pustaka Tcl dari Ubuntu 24.04, skrip Tcl
+ * dari 22.04) sehingga uji antarmuka gagal dengan pesan yang membingungkan.
+ *
+ * Sesudah ini tidak lagi menebak folder pertama yang ditemukan: setiap kandidat
+ * diperiksa isi "require -exact Tcl <versi>"-nya, dan hanya yang versinya sama
+ * dengan Tcl_GetVersion() yang dipakai.
+ *
+ * yang mana: 't' untuk Tcl (init.tcl), 'k' untuk Tk (tk.tcl).
+ * Mengembalikan folder (statis, jangan dibebaskan), atau NULL kalau tidak ada
+ * yang cocok. versi_jalan (boleh NULL) menerima versi yang diminta berkas itu,
+ * supaya pemanggil bisa melaporkan "punya X, butuh Y" dengan jelas. */
+const char *tk_cari_skrip(char yang_mana, char *versi_jalan, int panjang);
+
 #endif /* KABATASK_TKWRAP_H */

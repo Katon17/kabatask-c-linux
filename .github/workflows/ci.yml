@@ -8,14 +8,30 @@ on:
 
 jobs:
   build:
-    name: "Build & tes (gcc, Ubuntu 22.04)"
-    # SENGAJA 22.04, bukan ubuntu-latest: biner menuntut glibc dari distro tempat
-    # ia dibangun. Di runner baru, libtk8.6.a menarik simbol glibc 2.42 sehingga
-    # .deb-nya tidak bisa dipasang di Linux Mint 22.3 (glibc 2.39). 22.04 = dasar
-    # glibc 2.35, sama dengan batas minimum yang dijanjikan README.
+    name: "Build & tes (gcc, Ubuntu 22.04 di kontainer)"
+    # Dua hal yang membuat build harus terjadi di 22.04, bukan di runner:
+    #
+    # 1. glibc. Biner menuntut glibc distro tempat ia dibangun. Di runner baru,
+    #    libtk8.6.a menarik simbol glibc 2.42 sehingga .deb-nya tidak bisa
+    #    dipasang di Mint 22.3 (glibc 2.39). 22.04 = glibc 2.35, sama dengan
+    #    batas minimum di README.
+    # 2. versi Tcl. Runner "ubuntu-22.04" ternyata bisa membawa pustaka Tcl dari
+    #    rilis lain (8.6.16 dari 24.04) sementara /usr/share/tcltk di image-nya
+    #    dari 22.04 (init.tcl meminta "exactly 8.6.12"). Biner yang dilink statis
+    #    ke 8.6.16 lalu gagal dengan "version conflict for package Tcl". Dengan
+    #    build di dalam kontainer 22.04, Tcl yang dilink dan init.tcl yang dibaca
+    #    SELALU berasal dari rilis yang sama.
     runs-on: ubuntu-22.04
+    container: ubuntu:22.04
     steps:
       - uses: actions/checkout@v4
+
+      - name: Pastikan ini Ubuntu 22.04
+        run: |
+          . /etc/os-release
+          echo "distro: $PRETTY_NAME"
+          test "$VERSION_ID" = "22.04" || {
+            echo "::error::Kontainer bukan 22.04 (VERSION_ID=$VERSION_ID)"; exit 1; }
 
       - name: Pasang perkakas
         run: |
@@ -62,10 +78,20 @@ jobs:
       - name: Pastikan tidak menuntut glibc > 2.35
         run: make cek-glibc
 
+      - name: Periksa versi Tcl/Tk (dilink vs skrip sistem)
+        run: |
+          # Kalau keduanya berbeda, kegagalan berikutnya akan membingungkan.
+          # Diperiksa di depan supaya penyebabnya terlihat sebelum uji jalan.
+          dpkg -l tcl8.6 tk8.6 2>/dev/null | tail -2 || true
+          grep -m1 "require -exact" /usr/share/tcltk/tcl8.6/init.tcl || true
+          grep -m1 "require -exact" /usr/share/tcltk/tk8.6/tk.tcl || true
+
       - name: Uji antarmuka di X virtual
         run: |
           Xvfb :99 -screen 0 1280x800x24 >/dev/null 2>&1 &
-          sleep 1
+          sleep 2
+          # galat ditampilkan apa adanya; jangan disaring supaya pesan
+          # "pustaka skrip Tcl tidak cocok" langsung terbaca di log
           DISPLAY=:99 make uji-ui
 
       - name: Biner bertahan hidup (jendela tidak langsung tertutup)

@@ -8,6 +8,68 @@ versi memakai penomoran `1.0.0-mN` selama masih tahap penyesuaian.
 > releases are summarised in English at the end of
 > [`README.en.md`](README.en.md#version-history).
 
+## [1.0.0-m28] — 2026-11-27
+
+### Uji antarmuka gagal di CI: versi Tcl tidak cocok
+
+```
+Tcl_Init: Can't find a usable init.tcl in the following directories:
+  /usr/share/tcltk/tcl8.6/init.tcl: version conflict for package "Tcl": have 8.6.16, need exactly 8.6.12
+make: *** [Makefile:96: uji-ui] Error 1
+```
+
+Biner ini membawa Tcl/Tk **statis** (supaya di mesin pengguna tidak perlu paket
+tambahan), tetapi skrip pustakanya — `init.tcl`, `tk.tcl` — tetap dibaca dari
+sistem. Runner `ubuntu-22.04` ternyata bisa membawa pustaka Tcl dari rilis lain
+(8.6.16 dari 24.04) sementara `/usr/share/tcltk` di image-nya dari 22.04
+(`init.tcl` meminta "exactly 8.6.12"). Tcl menolak campuran itu mentah-mentah.
+
+Sebelumnya `tests/uji_ui.c` **menanam** jalur `/usr/share/tcltk/tcl8.6` dan
+`src/main.c` memakai folder pertama yang ada — keduanya tanpa memeriksa versi.
+
+### Perbaikan
+- **`tk_cari_skrip()`** (di `tkwrap.c`): memilih folder pustaka skrip yang
+  **versinya cocok** dengan `Tcl_GetVersion()`. Setiap kandidat diperiksa isi
+  `package require -exact Tcl <versi>`-nya, bukan sekadar keberadaan berkasnya.
+  Kandidat: `/usr/lib/kabatask-c`, `/usr/share/tcltk`, `/usr/lib`,
+  `/usr/local/lib`, dan seterusnya — untuk Tcl maupun Tk.
+- **Pesan galat yang jelas** kalau tidak ada yang cocok, bukannya
+  "Can't find a usable init.tcl":
+
+  ```
+  Pustaka skrip Tcl tidak cocok dengan Tcl yang dilink statis
+    dilink : 8.6.16
+    sistem : 8.6.12
+  Pasang paket yang sepadan, misalnya: sudo apt install tcl8.6 tk8.6
+  ```
+
+  `tests/uji_ui` memakai pemilih yang sama, jadi kegagalan versi dilaporkan
+  sebagai masalah konfigurasi — bukan sebagai uji yang gagal secara misterius.
+- **CI membangun di dalam kontainer `ubuntu:22.04`.** Dengan begitu Tcl yang
+  dilink dan `init.tcl` yang dibaca selalu dari rilis yang sama, dan glibc yang
+  dipakai tetap 2.35 sesuai janji README. Ada langkah baru "Pastikan ini Ubuntu
+  22.04" dan langkah diagnostik yang mencetak versi `init.tcl`/`tk.tcl` sebelum
+  uji antarmuka berjalan.
+
+### Dibuktikan di chroot Ubuntu 22.04 asli
+Seluruh urutan langkah CI dijalankan di dalam chroot jammy (Tcl **8.6.12**
+dilink, `init.tcl` 8.6.12):
+
+| Langkah CI | Hasil |
+| --- | --- |
+| build `-Werror` | bersih |
+| `make uji-fortify` | bersih |
+| `make test` | **202 asersi lolos** |
+| `make asan` | **207 asersi**, bersih |
+| **`make uji-ui`** (langkah yang gagal) | **semua uji antarmuka lolos** |
+| biner bertahan sampai timeout | kode 124 (benar) |
+| `WM_CLASS` | `"kabatask-c", "Kabatask-c"` |
+| `sh paket/deb.sh` + isi wajib | semua berkas ada, `.desktop` sah |
+
+Juga diuji sebaliknya: `init.tcl` sistem sengaja diubah menjadi 8.6.12 saat
+Tcl yang dilink 8.6.16 — biner dan uji menolak dengan pesan yang benar, bukan
+"version conflict" yang membingungkan.
+
 ## [1.0.0-m27] — 2026-11-27
 
 ### Satu asersi lagi gagal di CI, dan sebabnya sama: dua pengamatan berbeda waktu

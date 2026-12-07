@@ -144,11 +144,49 @@ int main(void)
         fprintf(stderr, "Tcl_CreateInterp gagal\n");
         return 1;
     }
-    /* pakai pustaka skrip sistem (di mesin pengguna: /usr/share/tcltk) */
-    if (access("/usr/share/tcltk/tcl8.6/init.tcl", R_OK) == 0)
-        Tcl_SetVar(i, "tcl_library", "/usr/share/tcltk/tcl8.6", TCL_GLOBAL_ONLY);
-    if (access("/usr/share/tcltk/tk8.6/tk.tcl", R_OK) == 0)
-        Tcl_SetVar(i, "tk_library", "/usr/share/tcltk/tk8.6", TCL_GLOBAL_ONLY);
+    /* Pustaka skrip Tcl/Tk: pakai folder yang VERSINYA COCOK dengan Tcl/Tk
+     * yang dilink ke biner uji ini.
+     *
+     * Dulu di sini tertanam "/usr/share/tcltk/tcl8.6" tanpa pemeriksaan versi.
+     * Di runner GitHub, pustaka Tcl-nya 8.6.16 (dari Ubuntu 24.04) sedangkan
+     * /usr/share/tcltk/tcl8.6/init.tcl dari 22.04 meminta "exactly 8.6.12",
+     * sehingga uji antarmuka gagal dengan:
+     *   version conflict for package "Tcl": have 8.6.16, need exactly 8.6.12
+     * Pesan itu membingungkan karena tidak menyebut sebab sebenarnya. */
+    char versi_tcl[32] = "";
+    const char *lib_tcl = getenv("KABATASK_TCL_LIB");
+    if (!lib_tcl)
+        lib_tcl = tk_cari_skrip('t', versi_tcl, sizeof versi_tcl);
+    if (!lib_tcl) {
+        int a = 0, b = 0, c = 0;
+        Tcl_GetVersion(&a, &b, &c, NULL);
+        fprintf(stderr,
+                "UJI TIDAK BISA JALAN: pustaka skrip Tcl tidak cocok\n"
+                "  Tcl yang dilink : %d.%d.%d\n"
+                "  init.tcl sistem : versi %s\n"
+                "Pasang paket yang sepadan (tcl%d.%d / tk%d.%d) atau set\n"
+                "KABATASK_TCL_LIB dan KABATASK_TK_LIB ke folder yang benar.\n",
+                a, b, c, versi_tcl[0] ? versi_tcl : "(tidak ditemukan)", a, b, a, b);
+        return 1;
+    }
+    Tcl_SetVar(i, "tcl_library", lib_tcl, TCL_GLOBAL_ONLY);
+
+    char versi_tk[32] = "";
+    const char *lib_tk = getenv("KABATASK_TK_LIB");
+    if (!lib_tk)
+        lib_tk = tk_cari_skrip('k', versi_tk, sizeof versi_tk);
+    if (!lib_tk) {
+        int a = 0, b = 0, c = 0;
+        Tcl_GetVersion(&a, &b, &c, NULL);
+        fprintf(stderr,
+                "UJI TIDAK BISA JALAN: pustaka skrip Tk tidak cocok\n"
+                "  Tk yang dilink  : %d.%d.%d\n"
+                "  tk.tcl sistem   : versi %s\n"
+                "Paket yang sepadan: tk%d.%d\n",
+                a, b, c, versi_tk[0] ? versi_tk : "(tidak ditemukan)", a, b);
+        return 1;
+    }
+    Tcl_SetVar(i, "tk_library", lib_tk, TCL_GLOBAL_ONLY);
 
     if (Tcl_Init(i) != TCL_OK) {
         fprintf(stderr, "Tcl_Init: %s\n", Tcl_GetStringResult(i));

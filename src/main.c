@@ -226,23 +226,48 @@ int main(int argc, char **argv)
         setenv("KABATASK_TK_LIB", tk_sementara, 1);
     }
 
+    /* Folder pustaka skrip Tcl/Tk. Biner ini membawa Tcl/Tk statis, sedangkan
+     * init.tcl/tk.tcl dibaca dari sistem — kalau versinya berbeda, Tcl menolak
+     * dengan "version conflict ... have X, need exactly Y". Karena itu yang
+     * dicari adalah folder yang VERSINYA COCOK, bukan folder pertama yang ada. */
+    char versi_tcl[32] = "";
     const char *tcl_lib = getenv("KABATASK_TCL_LIB");
-    if (!tcl_lib && access("/usr/lib/kabatask-c/tcl8.6/init.tcl", R_OK) == 0)
-        tcl_lib = "/usr/lib/kabatask-c/tcl8.6";
-    if (!tcl_lib && access("/usr/share/tcltk/tcl8.6/init.tcl", R_OK) == 0)
-        tcl_lib = "/usr/share/tcltk/tcl8.6";
+    if (!tcl_lib)
+        tcl_lib = tk_cari_skrip('t', versi_tcl, sizeof versi_tcl);
+    if (!tcl_lib) {
+        int a = 0, b = 0, c = 0;
+        Tcl_GetVersion(&a, &b, &c, NULL);
+        fprintf(stderr,
+                "Pustaka skrip Tcl tidak cocok dengan Tcl yang dilink statis\n"
+                "  dilink : %d.%d.%d\n"
+                "  sistem : %s\n"
+                "Pasang paket yang sepadan, misalnya: sudo apt install tcl%d.%d tk%d.%d\n"
+                "atau tunjuk folder yang benar: KABATASK_TCL_LIB=/jalur/tcl8.6\n",
+                a, b, c, versi_tcl[0] ? versi_tcl : "(tidak ditemukan)",
+                a, b, a, b);
+        return 1;
+    }
 
     Tcl_Interp *interp = Tcl_CreateInterp();
-    if (tcl_lib)
-        Tcl_SetVar(interp, "tcl_library", tcl_lib, TCL_GLOBAL_ONLY);
+    Tcl_SetVar(interp, "tcl_library", tcl_lib, TCL_GLOBAL_ONLY);
 
+    char versi_tk[32] = "";
     const char *tk_lib = getenv("KABATASK_TK_LIB");
-    if (!tk_lib && access("/usr/lib/kabatask-c/tk8.6/tk.tcl", R_OK) == 0)
-        tk_lib = "/usr/lib/kabatask-c/tk8.6";
-    if (!tk_lib && access("/usr/share/tcltk/tk8.6/tk.tcl", R_OK) == 0)
-        tk_lib = "/usr/share/tcltk/tk8.6";
-    if (tk_lib)
-        Tcl_SetVar(interp, "tk_library", tk_lib, TCL_GLOBAL_ONLY);
+    if (!tk_lib)
+        tk_lib = tk_cari_skrip('k', versi_tk, sizeof versi_tk);
+    if (!tk_lib) {
+        int a = 0, b = 0, c = 0;
+        Tcl_GetVersion(&a, &b, &c, NULL);
+        fprintf(stderr,
+                "Pustaka skrip Tk tidak cocok dengan Tk yang dilink statis\n"
+                "  dilink : %d.%d.%d\n"
+                "  sistem : %s\n"
+                "Paket yang sepadan: sudo apt install tk%d.%d\n"
+                "atau tunjuk folder yang benar: KABATASK_TK_LIB=/jalur/tk8.6\n",
+                a, b, c, versi_tk[0] ? versi_tk : "(tidak ditemukan)", a, b);
+        return 1;
+    }
+    Tcl_SetVar(interp, "tk_library", tk_lib, TCL_GLOBAL_ONLY);
 
     /* WM_CLASS. Tanpa ini Tk mendaftarkan jendela sebagai "tk"/"Tk" (bukan
      * nama aplikasi), sehingga panel/taskbar XFCE tidak mencocokkannya dengan

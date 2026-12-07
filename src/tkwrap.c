@@ -62,3 +62,113 @@ const char *tk_aman(const char *teks, char *buf, int len)
     buf[j] = '\0';
     return buf;
 }
+
+/* -------------------------------------------------------------------------
+ * Memilih folder pustaka skrip Tcl/Tk yang versinya cocok
+ * ---------------------------------------------------------------------- */
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+/* Ambil versi yang diminta sebuah berkas skrip, dari baris
+ *   package require -exact Tcl  8.6.12
+ *   package require -exact Tk   8.6.12
+ * (spasi di antara nama dan versi bisa lebih dari satu).
+ * Mengembalikan 1 kalau ketemu. */
+static int versi_diminta(const char *berkas, const char *paket,
+                         char *keluar, int panjang)
+{
+    FILE *f = fopen(berkas, "r");
+    if (!f)
+        return 0;
+    char baris[512];
+    int ketemu = 0;
+    while (!ketemu && fgets(baris, sizeof baris, f)) {
+        if (!strstr(baris, "require") || !strstr(baris, "-exact"))
+            continue;
+        if (!strstr(baris, paket))
+            continue;
+        const char *p = strstr(baris, paket);
+        if (!p)
+            continue;
+        p += strlen(paket);
+        while (*p == ' ' || *p == '\t')
+            p++;
+        int n = 0;
+        while ((*p >= '0' && *p <= '9') || *p == '.') {
+            if (n < panjang - 1)
+                keluar[n++] = *p;
+            p++;
+        }
+        keluar[n] = '\0';
+        ketemu = n > 0;
+    }
+    fclose(f);
+    return ketemu;
+}
+
+const char *tk_cari_skrip(char yang_mana, char *versi_jalan, int panjang)
+{
+    /* Kandidat, dari yang paling mungkin sampai cadangan. */
+    static const char *kandidat_tcl[] = {
+        "/usr/lib/kabatask-c/tcl8.6",
+        "/usr/share/tcltk/tcl8.6",
+        "/usr/lib/tcl8.6",
+        "/usr/local/lib/tcl8.6",
+        "/usr/local/share/tcltk/tcl8.6",
+        "/usr/share/tcl8.6",
+        NULL
+    };
+    static const char *kandidat_tk[] = {
+        "/usr/lib/kabatask-c/tk8.6",
+        "/usr/share/tcltk/tk8.6",
+        "/usr/lib/tk8.6",
+        "/usr/local/lib/tk8.6",
+        "/usr/local/share/tcltk/tk8.6",
+        "/usr/share/tk8.6",
+        NULL
+    };
+    const char *berkas = yang_mana == 'k' ? "tk.tcl" : "init.tcl";
+    const char *paket = yang_mana == 'k' ? "Tk" : "Tcl";
+    const char **kandidat = yang_mana == 'k' ? kandidat_tk : kandidat_tcl;
+
+    /* Versi yang kita bawa. */
+    int a = 0, b = 0, c = 0;
+    Tcl_GetVersion(&a, &b, &c, NULL);
+    char punya[32];
+    snprintf(punya, sizeof punya, "%d.%d.%d", a, b, c);
+
+    const char *pertama_ada = NULL;
+    char versi_pertama[32] = "";
+    for (int i = 0; kandidat[i]; i++) {
+        char jalur[640];
+        snprintf(jalur, sizeof jalur, "%s/%s", kandidat[i], berkas);
+        if (access(jalur, R_OK) != 0)
+            continue;
+        char diminta[32] = "";
+        if (!versi_diminta(jalur, paket, diminta, sizeof diminta)) {
+            /* Berkas ada tetapi versinya tidak terbaca: anggap cocok, karena
+             * mungkin formatnya lain di masa depan. */
+            if (versi_jalan && panjang > 0)
+                snprintf(versi_jalan, (size_t)panjang, "%s", punya);
+            return kandidat[i];
+        }
+        if (strcmp(diminta, punya) == 0) {
+            if (versi_jalan && panjang > 0)
+                snprintf(versi_jalan, (size_t)panjang, "%s", diminta);
+            return kandidat[i];
+        }
+        if (!pertama_ada) {
+            pertama_ada = kandidat[i];
+            snprintf(versi_pertama, sizeof versi_pertama, "%s", diminta);
+        }
+    }
+
+    if (versi_jalan && panjang > 0) {
+        if (pertama_ada)
+            snprintf(versi_jalan, (size_t)panjang, "%s", versi_pertama);
+        else
+            versi_jalan[0] = '\0';
+    }
+    return NULL;                        /* tidak ada yang cocok */
+}
