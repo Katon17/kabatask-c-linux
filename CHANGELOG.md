@@ -8,6 +8,54 @@ versi memakai penomoran `1.0.0-mN` selama masih tahap penyesuaian.
 > releases are summarised in English at the end of
 > [`README.en.md`](README.en.md#version-history).
 
+## [1.0.0-m30] — 2026-11-27
+
+### Kenapa m29 tetap gagal
+
+Log CI m29 memperlihatkan pesan yang sama persis, artinya `/usr/share/tcl8.6`
+**tidak ada** di runner — dugaan saya di m29 salah lagi. Tiga rilis berturut-turut
+saya mencoba menebak isi mesin CI, dan itu cara yang tidak akan selesai.
+
+Saya berhenti menebak dan menguji batas kerasnya:
+
+```
+$ KABATASK_TCL_LIB=/usr/share/tcltk/tcl8.6 ./bin/kabatask-c   # skrip 8.6.12, dilink 8.6.16
+/usr/share/tcltk/tcl8.6/init.tcl: version conflict for package "Tcl":
+have 8.6.16, need exactly 8.6.12
+```
+
+**Tidak bisa dipaksa.** Kalau sistem tidak menyediakan skrip dengan versi yang
+sama dengan pustaka yang dilink, tidak ada jalur kode yang bisa menolong. Jadi
+masalahnya bukan "cari folder yang cocok" — melainkan **versi Tcl di runner
+tidak sama dengan versi yang dipakai membangun**.
+
+### Perbaikan: samakan versinya, lalu buktikan
+
+- **`make skrip`** — memasang paket skrip Tcl/Tk yang versinya sepadan dengan
+  pustaka yang dilink (persis dulu: `libtcl8.6=$(versi)`, lalu seri:
+  `tcl8.6 tk8.6`), kemudian **membuktikan hasilnya** lewat `kabatask-c --tcl`.
+  Kalau tidak ada paket yang sepadan, target ini **gagal** dengan sebab yang
+  terbaca, bukan menyerahkan kegagalan ke uji antarmuka.
+- **`kabatask-c --tcl`** — satu perintah diagnostik: versi Tcl/Tk yang dilink,
+  folder skrip yang dipilih, dan status cocok/tidak. Dipakai CI, jadi
+  jawabannya ada di log.
+- **Kedua workflow** (`ci.yml` dan `rilis.yml`) menjalankan `sudo make skrip` +
+  `make tcl-versi` **sebelum** uji antarmuka, sehingga kegagalan versi muncul
+  sebagai pesan jelas di langkahnya sendiri.
+
+### Bukti
+
+| Lingkungan | Hasil |
+| --- | --- |
+| mesin uji (Tcl 8.6.16) | `make skrip` → cocok; `make test` 107 asersi; uji antarmuka lolos |
+| chroot jammy (Tcl 8.6.12) | `make skrip` → cocok; `make test` **230 asersi**; asan bersih; **uji antarmuka lolos**; `GLIBC_2.35` |
+| apron: skrip dipaksa 8.6.12 + paket 8.6.16 tak tersedia | `make skrip` **gagal dengan sebab terbaca**; `--tcl` melaporkan `TIDAK ADA folder yang cocok (yang ada: 8.6.12)` |
+
+### Yang tidak diubah
+Pemilih folder skrip (`tk_cari_skrip`) tetap ada dan tetap memilih folder yang
+versinya cocok — itu benar dan berguna kalau sistem menyediakan beberapa versi.
+Yang berubah: CI tidak lagi **bergantung** pada kebetulan itu.
+
 ## [1.0.0-m29] — 2026-11-27
 
 ### Perbaikan m28 belum menyelesaikan masalahnya

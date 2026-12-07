@@ -6,6 +6,8 @@
 #   make banding    bandingkan sampler C dengan versi Python
 #   make asan       bangun dengan AddressSanitizer + UBSan lalu tes
 #   make deb        bungkus .deb (Tk dilink statis, dependensi minimal)
+#   make skrip      samakan versi skrip Tcl/Tk dengan pustaka yang dilink (sudo)
+#   make tcl-versi  cetak versi Tcl/Tk yang dilink + folder skrip yang dipilih
 #   make bersih     hapus hasil build
 
 NAMA      := kabatask-c
@@ -17,9 +19,19 @@ CFLAGS    ?= -O2 -std=c11 -Wall -Wextra
 CFLAGS    += -Isrc
 LDFLAGS   ?=
 
-# Tk/Tcl: coba pkg-config dulu, kalau tidak ada pakai jalur manual
+# Tk/Tcl: coba pkg-config dulu, kalau tidak ada pakai jalur manual.
+#
+# Versi pustaka ditanyakan ke compiler-spec Tcl, bukan ditebak. Wajib: kandidat
+# ini dipakai untuk menyiapkan skrip Tcl yang versinya cocok (target "skrip").
 TCL_INC   := $(shell pkg-config --cflags tcl 2>/dev/null || echo -I/usr/include/tcl8.6)
 TCL_LIBS  := $(shell pkg-config --libs tk 2>/dev/null || echo -ltk8.6 -ltcl8.6 -lX11)
+TCL_MAYOR := $(shell echo 'puts [lindex [split [info tclversion] .] 0]' | tclsh 2>/dev/null)
+TCL_MINOR := $(shell echo 'puts [lindex [split [info tclversion] .] 1]' | tclsh 2>/dev/null)
+TCL_MAYOR := $(if $(TCL_MAYOR),$(TCL_MAYOR),8)
+TCL_MINOR := $(if $(TCL_MINOR),$(TCL_MINOR),6)
+TCL_SERI  := $(TCL_MAYOR).$(TCL_MINOR)
+TCL_PENUH := $(shell echo 'puts [info patchlevel]' | tclsh 2>/dev/null)
+TCL_PENUH := $(if $(TCL_PENUH),$(TCL_PENUH),$(TCL_SERI))
 
 # Pustaka statis Tk butuh Xft, fontconfig, Xss, Xext, z
 X_LIBS    := -lXft -lfontconfig -lX11 -lXss -lXext -lz -lm -ldl -lpthread
@@ -33,7 +45,8 @@ TEST      := tests/test_proc
 BANDING   := tests/banding
 UJI_UI    := tests/uji_ui
 
-.PHONY: semua test banding uji-ui asan deb bersih bantu cek-glibc uji-fortify
+.PHONY: semua test banding uji-ui asan deb bersih bantu cek-glibc uji-fortify \
+        tcl-versi skrip
 
 semua: $(BINER) $(TEST) $(BANDING)
 	@echo
@@ -110,6 +123,52 @@ asan:
 
 deb: semua
 	@sh paket/deb.sh "$(VERSI)" "$(ARCH)"
+
+# ---------------------------------------------------------------------------
+# Menyamakan versi Tcl/Tk: "masalah init.tcl" jadi tidak mungkin terjadi.
+#
+# Biner ini membawa Tcl/Tk STATIS, tetapi skrip pustakanya (init.tcl, tk.tcl)
+# dibaca dari sistem. Kalau versinya berbeda, Tcl MENOLAK — dan tidak bisa
+# dipaksa: terbukti, Tcl 8.6.16 menolak init.tcl 8.6.12 ("version conflict").
+#
+# Jadi masalahnya bukan "cari folder yang cocok", melainkan "pastikan yang
+# dipasang memang satu versi". Dua target di bawah melakukan itu:
+#
+#   make skrip        pasang paket skrip Tcl/Tk yang SERI-nya sama dengan
+#                     pustaka yang dilink (butuh sudo, dipakai CI & mesin lokal)
+#   make tcl-versi    cetak versi yang dilink + hasil pemilihan folder skrip
+#
+# Kalau tidak ada paket yang sepadan, `make skrip` berhenti dengan pesan jelas:
+# CI jadi merah dengan sebab yang terbaca, bukan "Can't find a usable init.tcl".
+# ---------------------------------------------------------------------------
+tcl-versi: $(BINER)
+	@./$(BINER) --tcl
+
+skrip:
+	@echo "Pustaka Tcl/Tk dilink : $(TCL_PENUH)"
+	@# Coba paket yang PERSIS sepadan dulu, baru paket seri. Paket skrip Tcl
+	@# duduk di paket pustaka: libtcl8.6 membawa /usr/share/tcltk/tcl8.6.
+	@for p in \
+	    tcl$(TCL_PENUH) tk$(TCL_PENUH) libtcl$(TCL_SERI)-=$(TCL_PENUH) \
+	    libtk$(TCL_SERI)-=$(TCL_PENUH) tcl$(TCL_SERI) tk$(TCL_SERI) \
+	    libtcl$(TCL_SERI) libtk$(TCL_SERI); do \
+	  if apt-get install -y --no-install-recommends $$p >/dev/null 2>&1; then \
+	    echo "  terpasang: $$p"; \
+	  fi; \
+	done; \
+	for f in /usr/share/tcltk/tcl$(TCL_SERI)/init.tcl /usr/share/tcl$(TCL_SERI)/init.tcl; do \
+	  if [ -r "$$f" ]; then echo "  $$f: $$(grep -m1 'require -exact' $$f)"; fi; \
+	done; \
+	if ./$(BINER) --tcl | grep -q "status        : cocok"; then \
+	  echo "versi Tcl/Tk cocok."; \
+	else \
+	  echo "GALAT: skrip Tcl/Tk $(TCL_PENUH) tidak tersedia di sistem ini,"; \
+	  echo "       padahal biner membawa Tcl $(TCL_PENUH) secara statis."; \
+	  echo "       Tcl MENOLAK skrip versi lain (bukan peringatan, tapi galat),"; \
+	  echo "       jadi uji antarmuka tidak bisa jalan sampai versinya sama."; \
+	  ./$(BINER) --tcl; \
+	  exit 1; \
+	fi
 
 bersih:
 	rm -f $(TEST) $(BANDING) $(UJI_UI) $(BINER)

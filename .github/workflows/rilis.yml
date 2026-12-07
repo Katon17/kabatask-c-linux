@@ -44,13 +44,20 @@ jobs:
             zlib1g-dev \
             xvfb x11-utils desktop-file-utils
 
-      - name: Periksa versi Tcl/Tk (dilink vs skrip sistem)
+      - name: Samakan versi skrip Tcl/Tk dengan pustaka yang dilink
         run: |
-          # Kalau keduanya berbeda, kegagalan berikutnya membingungkan. Cetak di
-          # depan supaya penyebabnya terlihat sebelum uji antarmuka berjalan.
-          dpkg -l tcl8.6 tk8.6 2>/dev/null | tail -2 || true
-          grep -m1 "require -exact" /usr/share/tcltk/tcl8.6/init.tcl || true
-          grep -m1 "require -exact" /usr/share/tcltk/tk8.6/tk.tcl || true
+          # Biner membawa Tcl/Tk STATIS; skrip pustakanya (init.tcl, tk.tcl)
+          # dibaca dari sistem dan HARUS satu versi — Tcl menolak yang lain
+          # ("version conflict for package \"Tcl\"").
+          #
+          # Runner bisa punya pustaka Tcl dari rilis lain daripada skripnya.
+          # Langkah ini memasang paket skrip yang seri/persisnya sepadan, lalu
+          # MEMBUKTIKANNYA lewat `kabatask-c --tcl`. Kalau tidak ada paket yang
+          # sepadan, langkah ini gagal dengan sebab terbaca — bukan uji
+          # antarmuka yang gagal dengan pesan Tcl yang membingungkan.
+          make
+          sudo make skrip
+          make tcl-versi
 
       - name: Uji dulu (jangan merilis yang belum lolos)
         run: |

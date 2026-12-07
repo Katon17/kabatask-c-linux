@@ -65,6 +65,44 @@ int main(int argc, char **argv)
             printf("KabaTask-C %s\n", PK_VERSI);
             return 0;
         }
+        if (strcmp(argv[i], "--tcl") == 0) {
+            /* Diagnostik Tcl/Tk: satu perintah yang menjawab "kenapa uji
+             * antarmuka gagal" tanpa perlu menjalankan jendela. Dipakai CI,
+             * jadi jawabannya ada di log sebelum kegagalan terjadi. */
+            int a = 0, b = 0, c = 0;
+            char jenis[32] = "";
+            Tcl_GetVersion(&a, &b, &c, NULL);
+            printf("== KabaTask-C %s — Tcl/Tk ==\n", PK_VERSI);
+            printf("dilink        : Tcl %d.%d.%d\n", a, b, c);
+            printf("Tk dilink     : %d.%d\n", TK_MAJOR_VERSION, TK_MINOR_VERSION);
+            for (int mana = 0; mana < 2; mana++) {
+                char versi[32] = "";
+                const char *folder = tk_cari_skrip(mana == 0 ? 't' : 'k',
+                                                  versi, sizeof versi);
+                const char *nama = mana == 0 ? "Tcl" : "Tk";
+                const char *berkas = mana == 0 ? "init.tcl" : "tk.tcl";
+                if (folder) {
+                    printf("skrip %-4s   : %s/%s (%s)\n", nama, folder, berkas,
+                           versi[0] ? versi : "versi tak terbaca");
+                } else {
+                    printf("skrip %-4s   : TIDAK ADA folder yang cocok", nama);
+                    if (versi[0])
+                        printf(" (yang ada: %s)", versi);
+                    printf("\n");
+                }
+            }
+            const char *e1 = getenv("KABATASK_TCL_LIB");
+            const char *e2 = getenv("KABATASK_TK_LIB");
+            if (e1 || e2)
+                printf("paksaan env   : KABATASK_TCL_LIB=%s KABATASK_TK_LIB=%s\n",
+                       e1 ? e1 : "-", e2 ? e2 : "-");
+            printf("status        : %s\n",
+                   (tk_cari_skrip('t', jenis, sizeof jenis) &&
+                    tk_cari_skrip('k', jenis, sizeof jenis))
+                       ? "cocok — uji antarmuka bisa jalan"
+                       : "TIDAK cocok — uji antarmuka akan berhenti");
+            return 0;
+        }
         if (strcmp(argv[i], "--periksa") == 0) {
             /* Alat bantu kalau ada halaman yang tampak kosong: cetak angka
              * mentah yang benar-benar terbaca dari /proc dan /sys. */
