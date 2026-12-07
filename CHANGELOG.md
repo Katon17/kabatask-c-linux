@@ -8,6 +8,59 @@ versi memakai penomoran `1.0.0-mN` selama masih tahap penyesuaian.
 > releases are summarised in English at the end of
 > [`README.en.md`](README.en.md#version-history).
 
+## [1.0.0-m40] — 2026-11-27
+
+### Pemeriksaan isi `.deb` di CI tidak pernah benar-benar bekerja
+
+CI m39 berhenti di langkah **Periksa isi .deb** dengan pesan yang membingungkan:
+
+```
+== isi:
+./usr/bin/kabatask-c          <- berkas ini ADA di daftar
+...
+dpkg-deb: error: tar subprocess was killed by signal (Broken pipe)
+Error: ./usr/bin/kabatask-c tidak ada di dalam paket
+```
+
+Berkasnya ada, tetapi diperiksa dengan pola:
+
+```bash
+dpkg-deb -c "$deb" | grep -q " $wajib$"
+```
+
+`grep -q` **berhenti pada kecocokan pertama**. `dpkg-deb` lalu kehabisan
+pembaca di ujung pipe dan mati karena `SIGPIPE` ("Broken pipe"). Di bawah
+`bash -e`, kegagalan itu dianggap kegagalan seluruh pemeriksaan — jadi berkas
+pertama yang ditemukan dilaporkan "tidak ada".
+
+Pola itu salah dua arah, dan bisa dibuktikan dalam satu detik:
+
+| Pola | Hasil |
+| --- | --- |
+| `set -e` + `dpkg-deb \| grep -q` | selalu "lolos"/"gagal" menipu |
+| `set -e` + `set -o pipefail` + pola sama | jujur: keluar 1 saat SIGPIPE |
+
+**Perbaikan.**
+
+1. `defaults.run.shell` kini `bash --noprofile --norc -eo pipefail {0}` —
+   tanpa `pipefail`, setiap `perintah | grep -q` di seluruh workflow bisa
+   menipu.
+2. Daftar isi `.deb` dibaca **sekali** ke `/tmp/isi-deb.txt`, lalu diperiksa
+   dengan `grep -qxF` (cocok persis, tanpa regex). Tidak ada lagi pipeline
+   berulang yang memutus pembaca.
+3. Berkas yang diperiksa bertambah: `24x24/apps/kabatask-proses.png` dan
+   `/usr/share/kabatask-c/proses-umum.png` (ikon netral, m35).
+4. Setiap berkas dilaporkan `OK`/`HILANG` satu per satu, jadi kalau gagal,
+   namanya langsung terbaca.
+
+### Kenapa lolos di pengujian lokal
+
+Pengujian lokal kujalankan dengan `bash skrip.sh` — **tanpa** `-e` dan
+**tanpa** `pipefail`, sehingga `set -e` + SIGPIPE tidak pernah terjadi. Uji
+sekarang meniru CI: tiap langkah adalah proses `bash --noprofile --norc
+-eo pipefail` tersendiri, di dalam kontainer `ubuntu:22.04` dengan 1 CPU dan
+PID 1 bukan bash.
+
 ## [1.0.0-m39] — 2026-11-27
 
 ### Uji penandaan baris tidak lagi bergantung pada proses bernama `sleep`

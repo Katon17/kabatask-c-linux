@@ -27,7 +27,15 @@ jobs:
     container: ubuntu:22.04
     defaults:
       run:
-        shell: bash
+        # pipefail WAJIB. Tanpa itu, "perintah | grep -q" berperilaku menipu
+        # dua arah:
+        #   - grep -q berhenti di kecocokan pertama -> perintah hulu kena
+        #     SIGPIPE -> "Broken pipe" muncul di log;
+        #   - dengan bash -e, kegagalan SIGPIPE itu dianggap kegagalan
+        #     pemeriksaan, sehingga isi paket dilaporkan "tidak ada" padahal
+        #     ada (CI m39 berhenti di ./usr/bin/kabatask-c, padahal berkasnya
+        #     ada di daftar isi beberapa baris di atasnya).
+        shell: bash --noprofile --norc -eo pipefail {0}
     steps:
       # actions/checkout@v4 memanggil Node 20 dari runner (bukan dari
       # kontainer), jadi tidak perlu memasang node di dalam kontainer.
@@ -140,16 +148,29 @@ jobs:
       - name: Periksa isi .deb
         run: |
           deb=$(ls paket/kabatask-c_*_amd64.deb | head -1)
-          echo "== isi:"; dpkg-deb -c "$deb" | awk '{print $6}' | grep -v '/$'
+          # Daftar isi dibaca SEKALI ke berkas. Dulu tiap pemeriksaan memanggil
+          # dpkg-deb lagi lalu di-pipe ke grep -q; grep berhenti di kecocokan
+          # pertama, dpkg-deb kena SIGPIPE, dan di bawah bash -e itu dianggap
+          # "berkas tidak ada" — persis kegagalan CI m39 di ./usr/bin/kabatask-c.
+          dpkg-deb -c "$deb" | awk '{print $6}' | grep -v '/$' > /tmp/isi-deb.txt
+          echo "== isi ($(wc -l < /tmp/isi-deb.txt) berkas):"
+          cat /tmp/isi-deb.txt
+          kurang=0
           for wajib in ./usr/bin/kabatask-c ./usr/bin/kabatask-shortcut \
                         ./usr/sbin/kabatask-perf \
                         ./usr/share/applications/kabatask-c.desktop \
                         ./usr/share/icons/hicolor/512x512/apps/kabatask-c.png \
                         ./usr/share/icons/hicolor/16x16/apps/kabatask-c.png \
-                        ./usr/share/icons/hicolor/24x24/apps/kabatask-proses.png; do
-            dpkg-deb -c "$deb" | grep -q " $wajib\$" || {
-              echo "::error::$wajib tidak ada di dalam paket"; exit 1; }
+                        ./usr/share/icons/hicolor/24x24/apps/kabatask-proses.png \
+                        ./usr/share/kabatask-c/proses-umum.png; do
+            if grep -qxF "$wajib" /tmp/isi-deb.txt; then
+              echo "  OK   $wajib"
+            else
+              echo "  HILANG $wajib"
+              kurang=$((kurang + 1))
+            fi
           done
+          [ "$kurang" = "0" ] || { echo "::error::$kurang berkas wajib tidak ada di dalam paket"; exit 1; }
           echo "OK: semua berkas wajib ada"
 
       - name: Paket tidak boleh memaksakan skrip Tcl versi lain
@@ -159,7 +180,8 @@ jobs:
           # dengan pustaka Tcl lain (Mint 22.3 / 24.04 = 8.6.16) Tcl menolak
           # dan jendela tidak pernah terbuka.
           deb=$(ls paket/kabatask-c_*_amd64.deb | head -1)
-          if dpkg-deb -c "$deb" | grep -q skrip.tar.gz; then
+          if grep -q "skrip.tar.gz" /tmp/isi-deb.txt 2>/dev/null || \
+             dpkg-deb -c "$deb" > /tmp/isi-deb2.txt && grep -q "skrip.tar.gz" /tmp/isi-deb2.txt; then
             echo "::error::Paket masih membawa skrip Tcl sendiri (bisa beda versi dengan mesin pengguna)"
             exit 1
           fi
