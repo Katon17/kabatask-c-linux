@@ -5,6 +5,9 @@
 #define _POSIX_C_SOURCE 200809L
 #include "model.h"
 
+/* didefinisikan di bawah, dipakai juga oleh pk_hitung_ulang_mem */
+void pk_simpan_pss(struct pk_app *app);
+
 #include <ctype.h>
 #include <stdio.h>
 #include <string.h>
@@ -107,6 +110,12 @@ void pk_hitung_ulang_mem(struct pk_app *app)
         }
         app->rss_semua += app->procs[i].rss;
     }
+
+    /* PSS hasil pembacaan penuh HARUS ikut disimpan: pk_detak berikutnya hanya
+     * membaca sebagian proses (anggaran per detak), dan tanpa simpanan ini
+     * proses yang tidak kebagian kembali ber-pss = 0 — kolom memori lalu
+     * melompat dari PSS ke RSS (7,5M -> 14,5M). */
+    pk_simpan_pss(app);
 }
 
 /* Urutkan grup menurun berdasarkan CPU */
@@ -292,8 +301,24 @@ int pk_detak(struct pk_app *app)
     urutkan_grup(app);
 
     /* --- simpan PSS untuk detak berikutnya --- */
+    pk_simpan_pss(app);
+    return n;
+}
+
+/* pk_simpan_pss — catat PSS yang sudah diketahui, untuk dipakai detak berikut.
+ *
+ * Pemanggilnya dua: pk_detak (sesudah pk_scan membaca sebagian proses) dan
+ * pk_hitung_ulang_mem (sesudah pembacaan penuh, mis. saat kepala kolom Memori
+ * diklik). Dulu penyimpanan ini hanya ada di pk_detak, sehingga PSS hasil
+ * pembacaan penuh hilang pada detak berikutnya: proses yang tidak kebagian
+ * anggaran kembali ber-pss = 0 dan kolom memori melompat dari PSS ke RSS.
+ * Uji antarmuka menangkapnya (7,5M -> 14,5M -> 7,5M).
+ *
+ * Kunci (pid, start) mencegah PID daur ulang mewarisi angka proses lain. */
+void pk_simpan_pss(struct pk_app *app)
+{
     app->npss_lalu = 0;
-    for (int i = 0; i < n && app->npss_lalu < PK_MAX_PROSES; i++) {
+    for (int i = 0; i < app->nprocs && app->npss_lalu < PK_MAX_PROSES; i++) {
         if (!app->procs[i].pss)
             continue;
         struct pk_pss_simpan *s2 = &app->pss_lalu[app->npss_lalu++];
@@ -301,5 +326,4 @@ int pk_detak(struct pk_app *app)
         s2->start = app->procs[i].start;
         s2->pss = app->procs[i].pss;
     }
-    return n;
 }

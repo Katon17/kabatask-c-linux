@@ -8,6 +8,66 @@ versi memakai penomoran `1.0.0-mN` selama masih tahap penyesuaian.
 > releases are summarised in English at the end of
 > [`README.en.md`](README.en.md#version-history).
 
+## [1.0.0-m31] — 2026-11-27
+
+Dua bug nyata, keduanya ditemukan karena log CI m30 memperlihatkan angka yang
+saling bertentangan: **yang dilink 8.6.16, skrip sistem 8.6.12**.
+
+### Bug 1 — memilih folder skrip itu menambal, bukan menyelesaikan
+
+Selama empat rilis (m27–m30) saya berusaha membuat biner *menyesuaikan diri*
+dengan skrip yang ada di mesin. Itu tidak akan pernah selesai: mesin bisa punya
+header Tcl dari satu versi dan pustaka Tcl dari versi lain (runner: header
+8.6.16, `/usr/share/tcltk` 8.6.12). Dan skrip versi lain **tidak bisa dipaksa**
+— dibuktikan: Tcl menolak dengan `version conflict`.
+
+Akar masalahnya: Tk/Tcl **dilink statis**. Akibatnya `.deb` pun membawa
+pustaka skrip yang diambil dari "folder pertama yang ada" — bisa beda versi
+dengan biner di dalamnya.
+
+**Perbaikan:** Tk/Tcl **dilink dinamis** (`libtcl8.6`, `libtk8.6`).
+Pustaka dan skrip pustaka datang dari paket yang sama, dipasang dpkg
+bersamaan, jadi versinya **dijamin** cocok — di mesin pengguna mana pun.
+
+- biner: 2.768.706 → **132.688 bita** (statis → dinamis)
+- `.deb`: 2.763.014 → **±1,25 MB** (skrip disimpan terkompres, 0,83 MB)
+- glibc tertinggi yang dituntut: 2.35 → **2.34**
+- `Depends` menyebut `libtcl8.6`, `libtk8.6`
+- `tcl_library`/`tk_library` **hanya** diisi kalau folder itu terbukti cocok;
+  selain itu dibiarkan kosong supaya Tcl memilih bawaannya sendiri. Berhenti
+  menebak sama sekali.
+- `paket/deb.sh` memilih folder skrip **berdasarkan versi biner** (dibaca dari
+  `kabatask-c --tcl`) dan **menolak** membangun kalau tidak ada yang cocok —
+  lebih baik berhenti daripada mengirim `.deb` yang pasti rusak.
+- `make periksa-versi`: berhenti dengan pesan jelas kalau header Tcl dan
+  pustaka `libtcl8.6` di mesin build berbeda versi.
+
+### Bug 2 — angka memori berkedip PSS → RSS
+
+Ditemukan saat menguji ulang setelah perubahan di atas:
+
+```
+[GAGAL] angka memori tidak berkedip PSS/RSS antar detak:
+        4 detak: terkecil 7.5M terbesar 14.6M (PSS acuan 7.5M)
+```
+
+Penyebabnya: PSS hasil **pembacaan penuh** (`pk_pss_penuh`, mis. sesudah kepala
+kolom Memori diklik) tidak ikut disimpan ke simpanan antar-detak. Detak
+berikutnya hanya membaca sebagian proses (anggaran per detak), sehingga proses
+yang tidak kebagian kembali ber-`pss = 0` — dan kolomnya melompat ke RSS
+(7,5 MB → 14,6 MB). Ini persis kelas bug yang diminta diperbaiki sejak m24.
+
+**Perbaikan:** `pk_simpan_pss()` dipanggil di **dua** tempat — sesudah
+`pk_detak` dan sesudah `pk_pss_penuh` (lewat `pk_hitung_ulang_mem`).
+
+### Hasil uji (m31)
+
+| Lingkungan | Hasil |
+| --- | --- |
+| mesin uji (Tcl 8.6.16, header=pustaka) | `make test` 106 asersi; uji antarmuka **lolos 3× berturut** (7,0–7,5M) |
+| chroot jammy (Tcl 8.6.12) | `make test` **234 asersi**; asan bersih; uji antarmuka lolos; `GLIBC_2.34`; `.deb` 1.248.708 bita |
+| chroot jammy, **`.deb` dipasang lalu dijalankan** | `dpkg -i` bersih; `kabatask-c --versi`; `--tcl` → cocok; jendela hidup (kode 124); **uji antarmuka lolos** |
+
 ## [1.0.0-m30] — 2026-11-27
 
 ### Kenapa m29 tetap gagal

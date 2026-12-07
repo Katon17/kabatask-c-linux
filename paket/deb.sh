@@ -33,11 +33,12 @@ Section: utils
 Priority: optional
 Architecture: $ARCH
 Maintainer: Katon Bagaskoro <225383610+Katon17@users.noreply.github.com>
-Depends: libc6 (>= 2.34), libfreetype6 | libfreetype6t64, libfontconfig1, libx11-6
+Depends: libc6 (>= 2.34), libtcl8.6 (>= 8.6), libtk8.6 (>= 8.6), libfreetype6 | libfreetype6t64, libfontconfig1, libx11-6
 Homepage: https://github.com/Katon17/kabatask
 Description: Task manager super ringan (C + Tk, tanpa Python)
- Versi C dari KabaTask. Tk dan Tcl dilink statis sehingga tidak memerlukan
- python3 maupun python3-tk. Satu berkas biner, langsung jalan.
+ Versi C dari KabaTask. Tidak memerlukan python3 maupun python3-tk. Tk/Tcl
+ dilink dinamis dari libtcl8.6/libtk8.6, sehingga pustaka dan skrip pustakanya
+ selalu satu versi — penyebab kegagalan "version conflict for package Tcl".
 EOF
 
 # --- berkas --------------------------------------------------------------
@@ -58,20 +59,48 @@ chmod 755 "$AKAR/usr/bin/kabatask-c"
 # /usr/share/tcltk/ karena folder itu milik paket libtcl8.6/libTk8.6 sistem —
 # menaruh berkas di sana membuat dpkg menolak dengan
 # "trying to overwrite ... which is also in package libtcl8.6".
+# PENTING: folder yang dipilih harus VERSINYA COCOK dengan biner. Mengambil
+# folder pertama yang ada (kesalahan versi lama) menghasilkan .deb yang membawa
+# skrip 8.6.12 bersama biner 8.6.16 — panel proses menolak jalan di mesin
+# pengguna. Versi biner ditanyakan langsung ke biner itu sendiri.
 TCL_SKRIP=""
-for kandidat in /usr/share/tcltk/tcl8.6 /usr/share/tcl/tcl8.6 /usr/share/tcl8.6; do
-    if [ -f "$kandidat/init.tcl" ] && [ -d "$kandidat/encoding" ]; then
-        TCL_SKRIP="$kandidat"
-        break
-    fi
-done
 TK_SKRIP=""
-for kandidat in /usr/share/tcltk/tk8.6 /usr/share/tcl/tk8.6 /usr/share/tk8.6; do
-    if [ -f "$kandidat/tk.tcl" ]; then
-        TK_SKRIP="$kandidat"
-        break
-    fi
-done
+if [ -x "$HERE/bin/kabatask-c" ]; then
+    TCL_SKRIP=$("$HERE/bin/kabatask-c" --tcl 2>/dev/null \
+        | sed -n 's|^skrip Tcl *: \([^ ]*\)/init\.tcl.*|\1|p')
+    TK_SKRIP=$("$HERE/bin/kabatask-c" --tcl 2>/dev/null \
+        | sed -n 's|^skrip Tk *: \([^ ]*\)/tk\.tcl.*|\1|p')
+fi
+# Cadangan: cari sendiri, dengan syarat versinya sama dengan yang dilink.
+if [ -z "$TCL_SKRIP" ] || [ -z "$TK_SKRIP" ]; then
+    VERSI_BINER=$("$HERE/bin/kabatask-c" --tcl 2>/dev/null \
+        | sed -n 's/^dilink *: Tcl \([0-9.]*\).*/\1/p')
+    [ -n "$VERSI_BINER" ] || VERSI_BINER="8.6.16"
+    for kandidat in /usr/share/tcltk/tcl8.6 /usr/share/tcl/tcl8.6 \
+                    /usr/share/tcl8.6 /usr/lib/tcl8.6; do
+        if [ -f "$kandidat/init.tcl" ] && [ -d "$kandidat/encoding" ] \
+           && grep -q "exact Tcl *$VERSI_BINER" "$kandidat/init.tcl"; then
+            TCL_SKRIP="$kandidat"
+            break
+        fi
+    done
+    for kandidat in /usr/share/tcltk/tk8.6 /usr/share/tcl/tk8.6 /usr/share/tk8.6; do
+        if [ -f "$kandidat/tk.tcl" ] \
+           && grep -q "exact Tk *$VERSI_BINER" "$kandidat/tk.tcl"; then
+            TK_SKRIP="$kandidat"
+            break
+        fi
+    done
+fi
+# Menyerah dengan berisik lebih baik daripada mengirim .deb yang pasti rusak.
+if [ -z "$TCL_SKRIP" ] || [ -z "$TK_SKRIP" ]; then
+    echo "GALAT: tidak ada folder skrip Tcl/Tk yang versinya cocok dengan biner." >&2
+    "$HERE/bin/kabatask-c" --tcl >&2 || true
+    echo "       .deb yang membawa skrip versi lain akan gagal di mesin pengguna." >&2
+    exit 1
+fi
+echo "skrip Tcl yang dibawa: $TCL_SKRIP"
+echo "skrip Tk yang dibawa : $TK_SKRIP"
 
 # Pustaka skrip dikemas jadi SATU berkas .tar.gz, bukan 346 berkas terpisah.
 # Alasannya: pemasang GUI (GDebi / PackageKit) menghitung dan mendaftarkan setiap

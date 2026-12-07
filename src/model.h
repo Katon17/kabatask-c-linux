@@ -110,6 +110,11 @@ int pk_detak(struct pk_app *app);
  * menampilkan angka lama walaupun PSS-nya sudah baru. */
 void pk_hitung_ulang_mem(struct pk_app *app);
 
+/* Simpan PSS yang sudah diketahui ke simpanan antar-detak. Wajib dipanggil
+ * sesudah pembacaan penuh (pk_pss_penuh), kalau tidak hasilnya hilang pada
+ * detak berikut dan kolom memori berkedip PSS -> RSS. */
+void pk_simpan_pss(struct pk_app *app);
+
 /* Nama yang dipakai untuk pengelompokan (diisi pk_detak). */
 void pk_kategori_default(struct pk_proc *p);
 

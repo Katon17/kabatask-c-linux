@@ -21,10 +21,29 @@ LDFLAGS   ?=
 
 # Tk/Tcl: coba pkg-config dulu, kalau tidak ada pakai jalur manual.
 #
-# Versi pustaka ditanyakan ke compiler-spec Tcl, bukan ditebak. Wajib: kandidat
-# ini dipakai untuk menyiapkan skrip Tcl yang versinya cocok (target "skrip").
+# Versi pustaka ditanyakan ke compiler-spec Tcl, bukan ditebak.
 TCL_INC   := $(shell pkg-config --cflags tcl 2>/dev/null || echo -I/usr/include/tcl8.6)
 TCL_LIBS  := $(shell pkg-config --libs tk 2>/dev/null || echo -ltk8.6 -ltcl8.6 -lX11)
+
+# MESIN INI punya DUA Tcl: header di /usr/include/tcl8.6 (bisa 8.6.16) dan
+# pustaka dinamis yang dipakai mesin pengguna (libtcl8.6.so, 8.6.12 di
+# Ubuntu 22.04 / 8.6.16 di 24.04). Kalau biner dilink statis ke pustaka yang
+# TIDAK sama dengan pustaka dinamis sistem, skrip Tcl-nya tidak akan cocok:
+#
+#   version conflict for package "Tcl": have 8.6.16, need exactly 8.6.12
+#
+# Karena itu pustaka Tk/Tcl sengaja DILINK DINAMIS. Ukurannya lebih kecil,
+# skrip selalu cocok dengan pustaka yang sama (dpkg menjamin keduanya satu
+# paket), dan .deb yang dibangun di runner mana pun tetap benar di mesin
+# pengguna. Versi minimum yang dituntut dicatat sebagai Depends.
+# Versi PUSTAKA DINAMIS yang akan ada di mesin pengguna (bukan versi header).
+LIB_TCL_VERSI := $(shell dpkg-query -W -f='$${Version}' libtcl8.6 2>/dev/null | sed 's/[^0-9.].*//')
+# Tanda kutip di dalam Makefile merepotkan: ambil angka dari baris itu saja.
+HDR_TCL_VERSI := $(shell sed -n '/^#define TCL_PATCH_LEVEL/{s/[^0-9.]//g;p;q}' /usr/include/tcl8.6/tcl.h 2>/dev/null)
+HDR_TCL_VERSI := $(if $(HDR_TCL_VERSI),$(HDR_TCL_VERSI),$(TCL_PENUH))
+CAMPUR        := $(if $(LIB_TCL_VERSI),$(if $(filter $(LIB_TCL_VERSI),$(HDR_TCL_VERSI)),,ya),)
+
+PUSTAKA_TCL := -ltk8.6 -ltcl8.6
 TCL_MAYOR := $(shell echo 'puts [lindex [split [info tclversion] .] 0]' | tclsh 2>/dev/null)
 TCL_MINOR := $(shell echo 'puts [lindex [split [info tclversion] .] 1]' | tclsh 2>/dev/null)
 TCL_MAYOR := $(if $(TCL_MAYOR),$(TCL_MAYOR),8)
@@ -46,7 +65,7 @@ BANDING   := tests/banding
 UJI_UI    := tests/uji_ui
 
 .PHONY: semua test banding uji-ui asan deb bersih bantu cek-glibc uji-fortify \
-        tcl-versi skrip
+        tcl-versi skrip periksa-versi
 
 semua: $(BINER) $(TEST) $(BANDING)
 	@echo
@@ -57,7 +76,7 @@ $(BINER): $(GUI) $(INTI) src/*.h VERSION
 	@mkdir -p bin
 	$(CC) $(CFLAGS) -DVERSION_PAKET='"$(VERSI)"' -DKABATASK_VERSI='"$(VERSI)"' \
 	  -o $@ $(GUI) $(INTI) $(TCL_INC) \
-	  -Wl,-Bstatic -ltk8.6 -ltcl8.6 -Wl,-Bdynamic $(X_LIBS)
+	  $(PUSTAKA_TCL) $(X_LIBS)
 
 $(TEST): tests/test_proc.c src/proc.c src/model.c src/proc.h src/model.h
 	@mkdir -p tests
@@ -76,7 +95,7 @@ banding: $(BANDING)
 $(UJI_UI): tests/uji_ui.c src/ui.c src/tkwrap.c $(INTI) src/*.h
 	@mkdir -p tests
 	$(CC) $(CFLAGS) -o $@ tests/uji_ui.c src/ui.c src/tkwrap.c $(INTI) $(TCL_INC) \
-	  -Wl,-Bstatic -ltk8.6 -ltcl8.6 -Wl,-Bdynamic $(X_LIBS)
+	  $(PUSTAKA_TCL) $(X_LIBS)
 
 
 # Uji build dengan fortify, meniru Ubuntu:
@@ -144,7 +163,24 @@ deb: semua
 tcl-versi: $(BINER)
 	@./$(BINER) --tcl
 
-skrip:
+# Mesin dengan header Tcl dan pustaka Tcl BERBEDA versi tidak bisa dipakai
+# membangun: skrip sistem hanya cocok dengan salah satunya, dan Tcl menuntut
+# kecocokan persis. Di mesin begitu, menyerahlah dengan pesan jelas — jangan
+# kirim .deb yang pasti rusak.
+periksa-versi:
+	@echo "header Tcl     : $(HDR_TCL_VERSI)"
+	@echo "pustaka libtcl : $(LIB_TCL_VERSI)"
+	@if [ -n "$(CAMPUR)" ]; then \
+	  echo "GALAT: header Tcl ($(HDR_TCL_VERSI)) dan pustaka libtcl8.6"; \
+	  echo "       ($(LIB_TCL_VERSI)) BEDA VERSI di mesin ini."; \
+	  echo "       Skrip Tcl hanya cocok dengan salah satunya, jadi biner hasil"; \
+	  echo "       build di sini tidak bisa memakai skrip sistem."; \
+	  echo "       Perbaiki dulu: sudo apt install --reinstall libtcl8.6-dev libtk8.6-dev"; \
+	  exit 1; \
+	fi
+	@echo "header dan pustaka satu versi: $(HDR_TCL_VERSI)"
+
+skrip: periksa-versi
 	@echo "Pustaka Tcl/Tk dilink : $(TCL_PENUH)"
 	@# Coba paket yang PERSIS sepadan dulu, baru paket seri. Paket skrip Tcl
 	@# duduk di paket pustaka: libtcl8.6 membawa /usr/share/tcltk/tcl8.6.
