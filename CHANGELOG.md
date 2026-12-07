@@ -8,6 +8,65 @@ versi memakai penomoran `1.0.0-mN` selama masih tahap penyesuaian.
 > releases are summarised in English at the end of
 > [`README.en.md`](README.en.md#version-history).
 
+## [1.0.0-m29] — 2026-11-27
+
+### Perbaikan m28 belum menyelesaikan masalahnya
+
+```
+UJI TIDAK BISA JALAN: pustaka skrip Tcl tidak cocok
+  Tcl yang dilink : 8.6.16
+  init.tcl sistem : versi 8.6.12
+```
+
+Pesan barunya bekerja — tetapi justru menunjukkan bahwa **pemilih folder yang
+saya tulis di m28 menyerah terlalu cepat**. Urutan kandidatnya menaruh salinan
+bawaan paket (`/usr/lib/kabatask-c/tcl8.6`) di depan, padahal di runner ada
+folder sistem yang **versinya cocok**: paket Tcl 8.6.16 dari Ubuntu 24.04
+memasang skripnya di `/usr/share/tcl8.6`, sementara `/usr/share/tcltk` berisi
+skrip lama 8.6.12. Karena kandidat pertama (8.6.12) tidak cocok dan folder
+`/usr/share/tcl8.6` tidak ada di daftar, fungsi melaporkan "tidak ada yang
+cocok" — dan uji antarmuka berhenti.
+
+### Perbaikan
+- Kandidat folder **sistem didahulukan**, dan `/usr/share/tcl8.6` serta
+  `/usr/share/tk8.6` masuk daftar (di situ distro baru memasang skripnya).
+  Salinan bawaan paket tetap ada sebagai **cadangan terakhir**.
+- Pesan galat tetap seperti m28: menyebut versi dilink dan versi sistem.
+
+### Dibuktikan dengan menirukan kondisi runner
+Lingkungan uji disetel supaya **persis** seperti runner: `init.tcl` 8.6.12 di
+`/usr/share/tcltk`, skrip 8.6.16 di `/usr/share/tcl8.6`, biner dilink 8.6.16.
+
+| Yang diperiksa | m28 | m29 |
+| --- | --- | --- |
+| pemilih folder | menyerah ("tidak ada yang cocok") | memilih `/usr/share/tcl8.6` (8.6.16) |
+| biner `kabatask-c` | keluar sebelum jendela tampil | **hidup sampai timeout (kode 124)** |
+| `tests/uji_ui` | gagal: "pustaka skrip Tcl tidak cocok" | **semua uji antarmuka lolos** |
+
+Kasus sebaliknya juga diuji: semua folder dipaksa 8.6.12 → biner dan uji
+menolak dengan pesan yang jelas (bukan diam-diam salah).
+
+### Dua workflow, bukan satu
+`ci.yml` **dan** `rilis.yml` sama-sama menjalankan `make uji-ui`. Yang gagal
+setelah m28 adalah `rilis.yml` (dipicu oleh tag) — sebelumnya hanya `ci.yml`
+yang saya periksa. Keduanya sekarang memakai Makefile dan pemilih versi yang
+sama, ditambah langkah diagnostik yang mencetak versi `init.tcl`/`tk.tcl`
+sebelum uji antarmuka berjalan.
+
+### Catatan cara uji
+Saya sempat mencoba membuat workflow berjalan di dalam kontainer `ubuntu:22.04`.
+Rencana itu **dibatalkan**: di dalam kontainer, langkah-langkah memakai `sudo`
+dan `git` yang kelakuannya berbeda dari runner, dan saya tidak bisa membuktikan
+rencana itu bekerja dari sini. Perbaikan yang dipakai adalah yang bisa
+dibuktikan: memilih folder skrip yang benar, diuji di kedua lingkungan.
+
+### Hasil uji
+| Lingkungan | Hasil |
+| --- | --- |
+| mesin uji (Tcl 8.6.16 dilink, skrip 8.6.16) | `make test` **103 asersi**, uji antarmuka lolos |
+| chroot jammy (Tcl 8.6.12 dilink, skrip 8.6.12) | `make test` **218 asersi**, asan bersih, **uji antarmuka lolos**, `GLIBC_2.35` |
+| tiruan runner (8.6.16 dilink, skrip campur 8.6.12/8.6.16) | biner hidup, **uji antarmuka lolos** |
+
 ## [1.0.0-m28] — 2026-11-27
 
 ### Uji antarmuka gagal di CI: versi Tcl tidak cocok

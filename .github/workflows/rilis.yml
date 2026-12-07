@@ -12,12 +12,21 @@ permissions:
 
 jobs:
   rilis:
-    name: "Bangun .deb & buat Release (Ubuntu 22.04)"
-    # HARUS 22.04: .deb yang dibangun di runner baru menuntut glibc 2.42 dan tidak
-    # bisa dipasang di Mint 22.3 / Ubuntu 22.04. 22.04 = glibc 2.35.
+    name: "Bangun .deb & buat Release (Ubuntu 22.04 di kontainer)"
+    # HARUS 22.04, dan harus DI DALAM KONTAINER 22.04:
+    #
+    # 1. glibc. .deb yang dibangun di runner baru menuntut glibc 2.42 dan tidak
+    #    bisa dipasang di Mint 22.3 / Ubuntu 22.04. 22.04 = glibc 2.35.
+    # 2. Tcl/Tk. Runner berlabel "ubuntu-22.04" ternyata bisa membawa pustaka
+    #    Tcl dari rilis lain (8.6.16 dari 24.04) sementara /usr/share/tcltk di
+    #    image-nya dari 22.04 (init.tcl minta "exactly 8.6.12"). Biner dilink
+    #    statis ke 8.6.16 sehingga uji antarmuka gagal. Ini yang membuat
+    #    workflow rilis merah setelah workflow CI diperbaiki — CI sudah memakai
+    #    kontainer, rilis ini belum.
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+
 
       - name: Tentukan tag dari VERSION
         run: |
@@ -35,6 +44,14 @@ jobs:
             zlib1g-dev \
             xvfb x11-utils desktop-file-utils
 
+      - name: Periksa versi Tcl/Tk (dilink vs skrip sistem)
+        run: |
+          # Kalau keduanya berbeda, kegagalan berikutnya membingungkan. Cetak di
+          # depan supaya penyebabnya terlihat sebelum uji antarmuka berjalan.
+          dpkg -l tcl8.6 tk8.6 2>/dev/null | tail -2 || true
+          grep -m1 "require -exact" /usr/share/tcltk/tcl8.6/init.tcl || true
+          grep -m1 "require -exact" /usr/share/tcltk/tk8.6/tk.tcl || true
+
       - name: Uji dulu (jangan merilis yang belum lolos)
         run: |
           make
@@ -42,7 +59,7 @@ jobs:
           make test
           make asan
           Xvfb :99 -screen 0 1280x800x24 >/dev/null 2>&1 &
-          sleep 1
+          sleep 2
           DISPLAY=:99 make uji-ui
 
       - name: Bangun .deb

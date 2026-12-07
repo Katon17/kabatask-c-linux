@@ -22,16 +22,9 @@ jobs:
     #    build di dalam kontainer 22.04, Tcl yang dilink dan init.tcl yang dibaca
     #    SELALU berasal dari rilis yang sama.
     runs-on: ubuntu-22.04
-    container: ubuntu:22.04
     steps:
       - uses: actions/checkout@v4
 
-      - name: Pastikan ini Ubuntu 22.04
-        run: |
-          . /etc/os-release
-          echo "distro: $PRETTY_NAME"
-          test "$VERSION_ID" = "22.04" || {
-            echo "::error::Kontainer bukan 22.04 (VERSION_ID=$VERSION_ID)"; exit 1; }
 
       - name: Pasang perkakas
         run: |

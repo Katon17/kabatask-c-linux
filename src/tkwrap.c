@@ -110,22 +110,35 @@ static int versi_diminta(const char *berkas, const char *paket,
 const char *tk_cari_skrip(char yang_mana, char *versi_jalan, int panjang)
 {
     /* Kandidat, dari yang paling mungkin sampai cadangan. */
+    /* Urutannya penting, dan ini pelajaran dari kegagalan CI.
+     *
+     * Folder MILIK SISTEM didahulukan, bukan salinan bawaan paket. Alasannya:
+     * skrip yang dibaca harus cocok dengan pustaka Tcl yang dilink. Di runner,
+     * Tcl yang dilink 8.6.16 sementara /usr/share/tcltk dari 22.04 berisi skrip
+     * 8.6.12 — jadi yang dicari adalah folder yang VERSINYA SAMA dengan yang
+     * dilink. Kalau di urutan pertama ada salinan bawaan paket (8.6.12),
+     * fungsi ini menyerah sebelum sempat melihat /usr/share/tcl8.6 yang berisi
+     * 8.6.16 (paket libtcl8.6 24.04 memasang skripnya di sana).
+     *
+     * Salinan bawaan paket (/usr/lib/kabatask-c) tetap ada di daftar sebagai
+     * cadangan terakhir: kalau tidak ada satu pun folder sistem yang cocok,
+     * itulah yang dipakai — dan pesan galatnya menyebut kedua versi. */
     static const char *kandidat_tcl[] = {
-        "/usr/lib/kabatask-c/tcl8.6",
         "/usr/share/tcltk/tcl8.6",
-        "/usr/lib/tcl8.6",
-        "/usr/local/lib/tcl8.6",
-        "/usr/local/share/tcltk/tcl8.6",
         "/usr/share/tcl8.6",
+        "/usr/lib/tcl8.6",
+        "/usr/local/share/tcltk/tcl8.6",
+        "/usr/local/lib/tcl8.6",
+        "/usr/lib/kabatask-c/tcl8.6",
         NULL
     };
     static const char *kandidat_tk[] = {
-        "/usr/lib/kabatask-c/tk8.6",
         "/usr/share/tcltk/tk8.6",
-        "/usr/lib/tk8.6",
-        "/usr/local/lib/tk8.6",
-        "/usr/local/share/tcltk/tk8.6",
         "/usr/share/tk8.6",
+        "/usr/lib/tk8.6",
+        "/usr/local/share/tcltk/tk8.6",
+        "/usr/local/lib/tk8.6",
+        "/usr/lib/kabatask-c/tk8.6",
         NULL
     };
     const char *berkas = yang_mana == 'k' ? "tk.tcl" : "init.tcl";
