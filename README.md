@@ -13,7 +13,7 @@ Proses / Kinerja / Tentang, kartu ringkasan, tabel proses, dan grafik 60 detik.
 
 | | |
 |---|---|
-| **Versi** | `1.0.0-m33` |
+| **Versi** | `1.0.0-m34` |
 | **Lisensi** | MIT |
 | **Bahasa** | C11 (tanpa pustaka pihak ketiga) |
 | **Dependensi runtime** | `libc6`, `libtcl8.6`, `libtk8.6`, `libfreetype6`, `libfontconfig1`, `libx11-6` — semuanya sudah terpasang bawaan di Ubuntu 22.04 / Mint 21 ke atas |
@@ -108,13 +108,15 @@ Satu core penuh pada mesin 4 thread tampil **25 %**.
 
 ## Tangkapan layar
 
-| Proses | Kinerja |
-|---|---|
-| ![Proses](docs/proses.png) | ![Kinerja](docs/kinerja.png) |
+**Halaman Proses** — kolom Memori memakai **PSS**: memori bersama dibagi ke tiap
+proses, bukan RSS yang menghitung pustaka bersama penuh di setiap proses.
 
-| Tentang | GPU (tanpa izin perf) |
-|---|---|
-| ![Tentang](docs/tentang.png) | ![GPU](docs/gpu.png) |
+![Halaman Proses KabaTask-C](docs/proses.png)
+
+**Halaman Kinerja** — CPU, memori, disk, jaringan, dan GPU dalam satu grafik
+60 detik terakhir.
+
+![Halaman Kinerja KabaTask-C](docs/kinerja.png)
 
 ---
 
@@ -289,7 +291,7 @@ paket/deb.sh        pembungkus .deb dengan dependensi minimal
 paket/kabatask-perf     pengelola izin perf (status|sysctl-0|sysctl-batal|hapus)
 paket/kabatask-shortcut pengelola entri menu & pintasan (status|pasang|tuts|bersihkan)
 ikon/               ikon sumber sembilan ukuran (16–512 px)
-docs/               tangkapan layar
+docs/               dua tangkapan layar (proses.png, kinerja.png)
 HASIL-UKUR.md       semua angka perbandingan Python vs C
 CHANGELOG.md        riwayat perubahan
 CONTRIBUTING.md     aturan kontribusi
@@ -459,6 +461,7 @@ Tabel m6 → m21 ada di [CHANGELOG.md](CHANGELOG.md). Tiga yang terakhir:
 
 | Versi | Isi |
 | ----- | --- |
+| `1.0.0-m34` | **Tangkapan layar baru** dari mesin pengguna (Mint 22.3): halaman Proses dengan kolom Memori (PSS) dan halaman Kinerja. Enam gambar lama dihapus; `tests/uji_ui` (biner hasil build) keluar dari repo. |
 | `1.0.0-m33` | **Aplikasi bisa dibuka lagi di Mint 22.3.** m32 mengirim salinan skrip Tcl dari 22.04 (8.6.12) lalu memakainya tanpa cek versi; di mesin dengan Tcl 8.6.16 Tcl menolak dan jendela tidak pernah muncul. Sekarang skrip bawaan hanya dipakai kalau versinya terbukti cocok, dan paket berhenti membawa skrip Tcl sama sekali. |
 | `1.0.0-m32` | **Langkah CI yang sudah usang dibalik.** Langkah warisan era Tk statis menolak libtk/libtcl dinamis — kebalikan dari maksud m31. Sekarang langkah itu memastikan pustaka dinamis benar-benar dipakai **dan** `kabatask-c --tcl` melaporkan "cocok". Terbukti di kontainer ubuntu:22.04 bahwa uji antarmuka lolos. |
 | `1.0.0-m31` | **Tk/Tcl dilink dinamis + angka memori tidak lagi berkedip.** Pustaka dan skrip datang dari paket yang sama, jadi versinya dijamin cocok (akar `version conflict` selama empat rilis). Biner 133 KB, `.deb` 1,25 MB, glibc 2.34. PSS hasil pembacaan penuh kini disimpan, jadi kolom memori tidak melompat PSS→RSS. |

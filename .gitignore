@@ -1,6 +1,7 @@
 bin/
 tests/test_proc
 tests/banding
+tests/uji_ui
 prototipe
 prototipe-statis
 paket/akar/

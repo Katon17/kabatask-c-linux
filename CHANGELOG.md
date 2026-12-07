@@ -8,6 +8,35 @@ versi memakai penomoran `1.0.0-mN` selama masih tahap penyesuaian.
 > releases are summarised in English at the end of
 > [`README.en.md`](README.en.md#version-history).
 
+## [1.0.0-m34] — 2026-11-27
+
+### Tangkapan layar di README diperbarui
+
+Dua tangkapan layar asli dari mesin pengguna (Mint 22.3, i7-7600U)
+menggantikan seluruh gambar lama:
+
+| Berkas | Isi |
+| --- | --- |
+| `docs/proses.png` | halaman Proses: kolom **Memori (PSS)**, 220 proses, 200 grup |
+| `docs/kinerja.png` | halaman Kinerja: CPU 25 % / 3553 MHz, memori 56 %, disk, jaringan, GPU |
+
+Perubahan:
+
+- Keempat gambar di bagian "Tangkapan layar" (proses, kinerja, tentang, GPU)
+  diganti dua gambar berukuran penuh, bukan lagi tabel dua kolom.
+- Enam berkas gambar lama dihapus (`tentang.png`, `gpu.png`, `cari-bekerja.png`,
+  `pilihan-bertahan.png`, `pss-dibagi.png`, `tanpa-dialog.png`) karena tidak
+  dirujuk lagi. Ukuran folder `docs/` turun dari 384 KB menjadi 156 KB.
+- Setiap gambar diberi keterangan singkat (PSS vs RSS pada halaman Proses).
+- `README.md` dan `README.en.md` sama isinya.
+
+### Kebersihan repo
+
+`tests/uji_ui` adalah **biner hasil build** yang ikut ter-commit sejak lama
+(seperti `tests/test_proc` dan `tests/banding` yang sudah masuk `.gitignore`).
+Sekarang dimasukkan ke `.gitignore` dan dikeluarkan dari repo; kode sumbernya
+(`tests/uji_ui.c`) tetap ada dan dibangun oleh `make`.
+
 ## [1.0.0-m33] — 2026-11-27
 
 ### Aplikasi tidak bisa dibuka di Mint 22.3 (bug m32)

@@ -14,7 +14,7 @@ graphs.
 
 | | |
 |---|---|
-| **Version** | `1.0.0-m30` |
+| **Version** | `1.0.0-m34` |
 | **License** | MIT |
 | **Language** | C11 (no third-party libraries) |
 | **Runtime dependencies** | `libc6`, `libtcl8.6`, `libtk8.6`, `libfreetype6`, `libfontconfig1`, `libx11-6` — all already installed on Ubuntu 22.04 / Mint 21 and newer |
@@ -117,13 +117,16 @@ One full core on a 4-thread machine shows as **25 %**.
 
 ## Screenshots
 
-| Processes | Performance |
-|---|---|
-| ![Processes](docs/proses.png) | ![Performance](docs/kinerja.png) |
+**Processes page** — the Memory column uses **PSS**: shared memory is split
+across the processes that map it, unlike RSS which counts shared libraries in
+full for every process.
 
-| About | GPU (without perf permission) |
-|---|---|
-| ![About](docs/tentang.png) | ![GPU](docs/gpu.png) |
+![KabaTask-C Processes page](docs/proses.png)
+
+**Performance page** — CPU, memory, disk, network and GPU in one 60-second
+graph.
+
+![KabaTask-C Performance page](docs/kinerja.png)
 
 The screenshots show the Indonesian interface; the EN button renders the same
 layout in English.
@@ -310,7 +313,7 @@ paket/deb.sh        .deb builder with minimal dependencies
 paket/kabatask-perf     perf permission tool (status|sysctl-0|sysctl-batal|hapus)
 paket/kabatask-shortcut menu & shortcut tool (status|pasang|tuts|bersihkan)
 ikon/               icon sources, nine sizes (16–512 px)
-docs/               screenshots
+docs/               two screenshots (proses.png, kinerja.png)
 HASIL-UKUR.md       all Python vs C measurements (Indonesian)
 CHANGELOG.md        change history
 CONTRIBUTING.md     contribution rules (bilingual)
@@ -483,6 +486,7 @@ three:
 
 | Version | Summary |
 | ------- | --- |
+| `1.0.0-m34` | **New screenshots** from a real machine (Mint 22.3): the Processes page with its Memory (PSS) column and the Performance page. Six old images removed; `tests/uji_ui` (a build artefact) left the repo. |
 | `1.0.0-m33` | **The app opens again on Mint 22.3.** m32 shipped a copy of the Tcl scripts from 22.04 (8.6.12) and used it without checking the version; on a machine with Tcl 8.6.16 Tcl refused and the window never appeared. Bundled scripts are now used only when their version provably matches, and the package no longer ships Tcl scripts at all. |
 | `1.0.0-m32` | **An outdated CI step was inverted.** A leftover from the static-Tk era rejected dynamic libtk/libtcl — the opposite of what m31 wants. The step now checks the dynamic libraries really are used **and** that `--tcl` reports "cocok" (matching). Confirmed in an ubuntu:22.04 container that the UI tests pass. |
 | `1.0.0-m31` | **Tk/Tcl linked dynamically + memory figures no longer flicker.** Libraries and scripts come from the same package, so versions always match (the root of the recurring `version conflict`). Binary 133 KB, `.deb` 1.25 MB, glibc 2.34. PSS from a full read is now remembered, so the memory column no longer jumps PSS→RSS. |
