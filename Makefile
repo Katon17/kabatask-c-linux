@@ -1,11 +1,11 @@
 # Makefile — KabaTask-C
 #
-#   make            bangun biner kabatask-c (Tk dilink statis)
+#   make            bangun biner kabatask-c (Tk/Tcl dilink dinamis)
 #   make test       jalankan tes sampler + model (tanpa GUI)
 #   make uji-ui     uji antarmuka di X virtual (butuh Xvfb/DISPLAY)
 #   make banding    bandingkan sampler C dengan versi Python
 #   make asan       bangun dengan AddressSanitizer + UBSan lalu tes
-#   make deb        bungkus .deb (Tk dilink statis, dependensi minimal)
+#   make deb        bungkus .deb (Tk/Tcl dinamis, dependensi minimal)
 #   make skrip      samakan versi skrip Tcl/Tk dengan pustaka yang dilink (sudo)
 #   make tcl-versi  cetak versi Tcl/Tk yang dilink + folder skrip yang dipilih
 #   make bersih     hapus hasil build
@@ -52,7 +52,7 @@ TCL_SERI  := $(TCL_MAYOR).$(TCL_MINOR)
 TCL_PENUH := $(shell echo 'puts [info patchlevel]' | tclsh 2>/dev/null)
 TCL_PENUH := $(if $(TCL_PENUH),$(TCL_PENUH),$(TCL_SERI))
 
-# Pustaka statis Tk butuh Xft, fontconfig, Xss, Xext, z
+# Tk butuh Xft, fontconfig, Xss, Xext, z
 X_LIBS    := -lXft -lfontconfig -lX11 -lXss -lXext -lz -lm -ldl -lpthread
 
 # Shim: src/shim.c menyediakan fmod sendiri supaya biner tidak menuntut glibc 2.38
@@ -199,7 +199,7 @@ skrip: periksa-versi
 	  echo "versi Tcl/Tk cocok."; \
 	else \
 	  echo "GALAT: skrip Tcl/Tk $(TCL_PENUH) tidak tersedia di sistem ini,"; \
-	  echo "       padahal biner membawa Tcl $(TCL_PENUH) secara statis."; \
+	  echo "       padahal biner memakai Tcl $(TCL_PENUH) (dinamis)."; \
 	  echo "       Tcl MENOLAK skrip versi lain (bukan peringatan, tapi galat),"; \
 	  echo "       jadi uji antarmuka tidak bisa jalan sampai versinya sama."; \
 	  ./$(BINER) --tcl; \

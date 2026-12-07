@@ -8,6 +8,55 @@ versi memakai penomoran `1.0.0-mN` selama masih tahap penyesuaian.
 > releases are summarised in English at the end of
 > [`README.en.md`](README.en.md#version-history).
 
+## [1.0.0-m32] — 2026-11-27
+
+### CI m31 merah di langkah yang sudah usang — bukan kode yang salah
+
+```
+Run if ldd bin/kabatask-c | grep -E 'libtk|libtcl'; then
+  libtk8.6.so => /lib/x86_64-linux-gnu/libtk8.6.so
+  libtcl8.6.so => /lib/x86_64-linux-gnu/libtcl8.6.so
+Error: Biner masih bergantung pada libtk/libtcl dinamis
+```
+
+Langkah itu warisan era Tk **statis** (m1–m30): dulu ia benar, sekarang justru
+kebalikan dari yang diinginkan. Ia menghukum persis hal yang m31 perbaiki.
+
+Kabar baiknya ada di tangkapan layar yang sama: runner memakai
+**kontainer ubuntu:22.04**, dan seluruh langkah sesudahnya **lolos** —
+tes sampler, AddressSanitizer, "Samakan versi skrip Tcl/Tk", dan
+**Uji antarmuka di X virtual**. Jadi mekanisme bawaan (kontainer 22.04 +
+pemilihan skrip yang versinya cocok) memang bekerja di infrastruktur GitHub;
+m31 cuma tertahan satu langkah lama.
+
+### Perbaikan
+- Langkah CI diganti menjadi **"Pastikan libtk/libtcl DINAMIS dan versinya
+  cocok"**: memastikan `libtk8.6`/`libtcl8.6` benar-benar dipakai **dan**
+  `kabatask-c --tcl` melaporkan `status : cocok`. Jadi bukan hanya
+  "tidak ada pustaka dinamis", tetapi "ada dan pasangannya benar".
+- Komentar `Makefile` yang masih menyebut "Tk dilink statis" diperbarui.
+- Ukuran `.deb` m31 saya tulis "±1,25 MB (skrip 0,83 MB)" — itu **keliru**:
+  paket m31 yang saya kirim 1.248.772 bita dan skripnya **tersimpan utuh**
+  (833.427 bita), bukan terkompres. Angka di sini yang benar.
+
+### Bukti kedua cabang langkah CI
+| Kondisi | Hasil langkah |
+| --- | --- |
+| sistem nyata (pustaka & skrip 8.6.16) | `OK: libtk8.6/libtcl8.6 dinamis` + `OK: pustaka dan skrip Tcl/Tk satu versi`, kode 0 |
+| `init.tcl` dipaksa 8.6.12 | `::error::Pustaka skrip Tcl/Tk tidak cocok…`, kode 1 |
+
+Sesudah uji itu, `libtcl8.6` dipasang ulang supaya sandbox kembali ke 8.6.16.
+
+### Hasil uji
+| Lingkungan | Hasil |
+| --- | --- |
+| mesin uji (Tcl 8.6.16) | `make test` **114 asersi**; fortify bersih; asan bersih; uji antarmuka lolos |
+
+Kode C tidak berubah sejak m31 (yang berubah hanya langkah CI, satu komentar
+Makefile, dan dokumen), sehingga bukti chroot jammy m31 — `make test`
+**242 asersi**, asan bersih, `.deb` dipasang lalu dijalankan — tetap berlaku
+untuk biner yang sama.
+
 ## [1.0.0-m31] — 2026-11-27
 
 Dua bug nyata, keduanya ditemukan karena log CI m30 memperlihatkan angka yang

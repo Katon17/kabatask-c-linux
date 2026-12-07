@@ -13,7 +13,7 @@ Proses / Kinerja / Tentang, kartu ringkasan, tabel proses, dan grafik 60 detik.
 
 | | |
 |---|---|
-| **Versi** | `1.0.0-m31` |
+| **Versi** | `1.0.0-m32` |
 | **Lisensi** | MIT |
 | **Bahasa** | C11 (tanpa pustaka pihak ketiga) |
 | **Dependensi runtime** | `libc6`, `libfreetype6`, `libfontconfig1`, `libx11-6` — itu saja |
@@ -43,12 +43,12 @@ Proses / Kinerja / Tentang, kartu ringkasan, tabel proses, dan grafik 60 detik.
 
 ## Pasang
 
-Unduh `kabatask-c_1.0.0-m31_amd64.deb` dari halaman
+Unduh `kabatask-c_1.0.0-m32_amd64.deb` dari halaman
 [Releases](https://github.com/Katon17/kabatask-c/releases), lalu **klik dua kali**
 (GDebi) atau:
 
 ```bash
-sudo apt install ./kabatask-c_1.0.0-m31_amd64.deb
+sudo apt install ./kabatask-c_1.0.0-m32_amd64.deb
 ```
 
 Periksa:
@@ -422,7 +422,7 @@ sudo fuser -v /var/lib/dpkg/lock-frontend
 Paket tidak lengkap — `/usr/lib/kabatask-c/skrip.tar.gz` hilang. Pasang ulang:
 
 ```bash
-sudo apt install --reinstall ./kabatask-c_1.0.0-m31_amd64.deb
+sudo apt install --reinstall ./kabatask-c_1.0.0-m32_amd64.deb
 ```
 </details>
 
@@ -459,7 +459,8 @@ Tabel m6 → m21 ada di [CHANGELOG.md](CHANGELOG.md). Tiga yang terakhir:
 
 | Versi | Isi |
 | ----- | --- |
-| `1.0.0-m31` | **RSS dan PSS dijamin dari proses yang sama.** Folder `/proc/<pid>` dibuka `O_PATH` lalu dibaca lewat `openat()`, dan inode-nya (`stat_ino`) dicocokkan; hasil PSS dibuang kalau PID sudah didaur ulang. Sekaligus dua asersi uji diperbaiki — CI merah karena uji menuntut "selalu ada PSS dalam satu detak" (padahal dengan anggaran 48 dari 160 proses itu tidak dijamin) dan membandingkan PSS dengan RSS dari dua pembacaan berbeda. |
+| `1.0.0-m32` | **Langkah CI yang sudah usang dibalik.** Langkah warisan era Tk statis menolak libtk/libtcl dinamis — kebalikan dari maksud m31. Sekarang langkah itu memastikan pustaka dinamis benar-benar dipakai **dan** `kabatask-c --tcl` melaporkan "cocok". Terbukti di kontainer ubuntu:22.04 bahwa uji antarmuka lolos. |
+| `1.0.0-m31` | **Tk/Tcl dilink dinamis + angka memori tidak lagi berkedip.** Pustaka dan skrip datang dari paket yang sama, jadi versinya dijamin cocok (akar `version conflict` selama empat rilis). Biner 133 KB, `.deb` 1,25 MB, glibc 2.34. PSS hasil pembacaan penuh kini disimpan, jadi kolom memori tidak melompat PSS→RSS. |
 | `1.0.0-m30` | **Versi skrip Tcl/Tk disamakan, bukan ditebak.** `make skrip` memasang paket skrip yang sepadan lalu membuktikannya lewat `kabatask-c --tcl`; CI menjalankannya sebelum uji antarmuka. |
 | `1.0.0-m29` | **Folder skrip Tcl dicari dengan urutan yang benar.** Folder sistem didahulukan, `/usr/share/tcl8.6` masuk daftar kandidat, salinan bawaan paket jadi cadangan terakhir. |
 | `1.0.0-m28` | **Versi Tcl/Tk diperiksa, bukan ditebak.** `tk_cari_skrip()` memilih folder skrip yang `require -exact`-nya cocok dengan `Tcl_GetVersion()`; kalau tak ada, pesannya jelas ("dilink 8.6.16, sistem 8.6.12"). |

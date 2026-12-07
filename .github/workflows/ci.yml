@@ -57,16 +57,28 @@ jobs:
           make bersih
           make asan
 
-      - name: Bangun ulang biner rilis (Tk statis)
+      - name: Bangun ulang biner rilis
         run: make
 
-      - name: Pastikan biner tidak butuh libtk/libtcl
+      - name: Pastikan libtk/libtcl DINAMIS dan versinya cocok
         run: |
-          if ldd bin/kabatask-c | grep -E 'libtk|libtcl'; then
-            echo "::error::Biner masih bergantung pada libtk/libtcl dinamis"
+          # Dulu langkah ini menuntut sebaliknya (libtk/libtcl TIDAK boleh ada),
+          # karena Tk dilink statis. Itu justru akar masalah "version conflict":
+          # biner membawa pustaka satu versi, skrip sistem versi lain.
+          # Sekarang dinamis — yang wajib dibuktikan bukan "tidak ada", tetapi
+          # "ada dan cocok".
+          for p in libtk8.6 libtcl8.6; do
+            if ! ldd bin/kabatask-c | grep -q "$p"; then
+              echo "::error::Biner tidak memakai $p dinamis"; exit 1
+            fi
+          done
+          echo "OK: libtk8.6/libtcl8.6 dinamis"
+          bin/kabatask-c --tcl
+          if ! bin/kabatask-c --tcl | grep -q "status        : cocok"; then
+            echo "::error::Pustaka skrip Tcl/Tk tidak cocok dengan pustaka yang dilink"
             exit 1
           fi
-          echo "OK: libtk/libtcl dilink statis"
+          echo "OK: pustaka dan skrip Tcl/Tk satu versi"
 
       - name: Pastikan tidak menuntut glibc > 2.35
         run: make cek-glibc
