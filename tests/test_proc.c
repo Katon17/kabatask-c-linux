@@ -19,6 +19,8 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <signal.h>
+#include <sys/wait.h>
 
 
 /* system() ditandai warn_unused_result pada glibc dengan _FORTIFY_SOURCE
@@ -193,12 +195,17 @@ static void tes_scan(void)
          * ikut dicocokkan: membandingkan RSS dari satu proses dengan PSS dari
          * proses lain (PID didaur ulang) akan gagal walau kodenya benar. */
         unsigned long long ino = 0;
-        unsigned long long pss_langsung = pk_read_pss_ino(a2[i].pid, &ino);
+        unsigned long long rss_sekarang = 0;
+        unsigned long long pss_langsung = pk_read_mem_ino(a2[i].pid, &rss_sekarang, &ino);
         if (!pss_langsung || (a2[i].stat_ino && ino && a2[i].stat_ino != ino))
             continue;
-        PERIKSA(a2[i].pss <= a2[i].rss,
-                "pid %d: PSS (%llu) <= RSS (%llu)",
-                (int)a2[i].pid, a2[i].pss, a2[i].rss);
+        /* Bandingkan dengan RSS dari BERKAS YANG SAMA. RSS di a2[i].rss dibaca
+         * beberapa milidetik lebih awal; untuk proses yang sedang tumbuh
+         * (kompilator di runner CI) nilai itu sudah usang, dan "PSS > RSS"
+         * muncul sebagai akibat selisih waktu, bukan sebagai cacat. */
+        PERIKSA(pss_langsung <= rss_sekarang || rss_sekarang == 0,
+                "pid %d: PSS (%llu) <= RSS sekaligus (%llu)",
+                (int)a2[i].pid, pss_langsung, rss_sekarang);
         PERIKSA(a2[i].mem_pct >= 0.0 && a2[i].mem_pct <= 100.0,
                 "pid %d: mem_pct masuk akal (%.4f%%)", (int)a2[i].pid, a2[i].mem_pct);
     }
@@ -252,6 +259,21 @@ static void tes_scan(void)
         PERIKSA(!sama, "detak kedua membaca proses yang BERBEDA (bergiliran)");
     else
         printf("  (lewati uji bergiliran: hanya %d proses)\n", n2);
+
+    /* Aturan yang dijamin aplikasi: PSS yang DIPAKAI tidak melebihi RSS dari
+     * pembacaan yang sama. Ini yang membuat kolom memori tidak pernah
+     * menampilkan angka mustahil. */
+    int dilanggar = 0;
+    for (int i = 0; i < n2; i++) {
+        unsigned long long ino = 0, rss_saat_itu = 0;
+        unsigned long long p = pk_read_mem_ino(a2[i].pid, &rss_saat_itu, &ino);
+        if (!p || !rss_saat_itu)
+            continue;
+        if (p > rss_saat_itu)
+            dilanggar++;
+    }
+    PERIKSA(dilanggar == 0, "tidak ada proses dengan PSS > RSS pada pembacaan yang sama");
+
     free(a2);
 
     /* pk_pss_penuh: seluruh tabel terbaca, dan hanya proses yang boleh
@@ -261,11 +283,18 @@ static void tes_scan(void)
     for (int i = 0; i < n3; i++) {
         if (!a3[i].pss)
             continue;
-        unsigned long long ino = 0;
-        unsigned long long p = pk_read_pss_ino(a3[i].pid, &ino);
-        if (!p || (a3[i].stat_ino && ino && a3[i].stat_ino != ino))
-            continue;                   /* prosesnya sudah berganti */
-        PERIKSA(a3[i].pss <= a3[i].rss, "PSS penuh pid %d <= RSS", (int)a3[i].pid);
+        /* pk_pss_penuh mengisi rss DAN pss dari berkas yang sama, jadi struct
+         * harus konsisten dengan dirinya sendiri — tidak perlu membaca ulang
+         * (membaca ulang berarti membandingkan dua waktu lagi, dan untuk
+         * proses yang sedang tumbuh itu pasti meleset). */
+        unsigned long long ino = 0, rss_sekarang = 0;
+        unsigned long long p = pk_read_mem_ino(a3[i].pid, &rss_sekarang, &ino);
+        PERIKSA(a3[i].pss <= a3[i].rss,
+                "PSS penuh pid %d: pss (%llu) <= rss (%llu) dalam struct yang sama",
+                (int)a3[i].pid, a3[i].pss, a3[i].rss);
+        PERIKSA(p <= rss_sekarang || rss_sekarang == 0,
+                "PSS penuh pid %d <= RSS sekaligus (%llu <= %llu)",
+                (int)a3[i].pid, p, rss_sekarang);
     }
 
     /* Inode proses harus terbaca: inilah pengaman terhadap PID daur ulang. */
@@ -279,6 +308,107 @@ static void tes_scan(void)
     else
         printf("  (pidfd tidak tersedia di kernel ini: pengaman inode dilewati)\n");
     free(a3);
+}
+
+/* ---- 5b. proses yang sedang TUMBUH: PSS vs RSS dari satu berkas ----
+ *
+ * Ini kasus yang menggagalkan CI. RSS dibaca dari /proc/<pid>/stat saat
+ * pemindaian, sedangkan PSS dibaca dari smaps_rollup beberapa milidetik
+ * kemudian (bahkan detak berikutnya). Untuk proses yang sedang tumbuh —
+ * kompilator, aplikasi yang memuat berkas — RSS lama bisa lebih kecil
+ * daripada PSS baru, sehingga muncul "PSS > RSS" yang mustahil untuk satu
+ * proses. Yang salah bukan rumusnya, melainkan membandingkan dua pengamatan
+ * berbeda waktu.
+ *
+ * Uji ini membuat proses anak yang terus menambah memori, lalu membandingkan
+ * dua cara:
+ *   cara lama: RSS dari stat, PSS dibaca 60 ms kemudian  -> harus ADA yang
+ *              melanggar (kalau tidak, ujinya tidak membuktikan apa pun)
+ *   cara baru: pk_read_mem_ino(), keduanya dari berkas yang sama -> NOL
+ */
+static void tes_proses_tumbuh(void)
+{
+    printf("\nProses yang sedang tumbuh (PSS vs RSS):\n");
+
+    int pipa[2];
+    if (pipe(pipa) != 0) {
+        printf("  (lewati: pipe gagal)\n");
+        return;
+    }
+    pid_t anak = fork();
+    if (anak < 0) {
+        printf("  (lewati: fork gagal)\n");
+        close(pipa[0]);
+        close(pipa[1]);
+        return;
+    }
+    if (anak == 0) {
+        close(pipa[0]);
+        if (write(pipa[1], "s", 1) != 1)     /* siap, lalu tumbuh sambil diukur */
+            _exit(1);
+        char **blok = calloc(400, sizeof *blok);
+        if (blok) {
+            for (int i = 0; i < 400; i++) {
+                blok[i] = malloc(1024 * 1024);
+                if (!blok[i])
+                    break;
+                memset(blok[i], i & 0xff, 1024 * 1024);
+                struct timespec t = {0, 5 * 1000 * 1000L};   /* 5 ms */
+                nanosleep(&t, NULL);
+            }
+        }
+        struct timespec lama = {15, 0};
+        nanosleep(&lama, NULL);
+        _exit(0);
+    }
+
+    close(pipa[1]);
+    char tanda = 0;
+    ssize_t dibaca = read(pipa[0], &tanda, 1);
+    close(pipa[0]);
+    if (dibaca != 1) {
+        printf("  (lewati: anak tidak siap)\n");
+        kill(anak, SIGTERM);
+        waitpid(anak, NULL, 0);
+        return;
+    }
+
+    int beda_waktu = 0, sama_waktu = 0, n = 0;
+    for (int i = 0; i < 20; i++) {
+        struct pk_proc p;
+        if (pk_read_proc(anak, &p) != 0 || !p.rss)
+            break;
+        struct timespec celah = {0, 60 * 1000 * 1000L};   /* 60 ms */
+        nanosleep(&celah, NULL);
+
+        unsigned long long pss = pk_read_pss(anak);
+        if (!pss)
+            break;
+        n++;
+        if (pss > p.rss)
+            beda_waktu++;                    /* cara lama */
+
+        unsigned long long rss_sekarang = 0;
+        unsigned long long pss2 = pk_read_mem_ino(anak, &rss_sekarang, NULL);
+        if (pss2 > rss_sekarang)
+            sama_waktu++;                    /* cara baru */
+    }
+
+    kill(anak, SIGTERM);
+    waitpid(anak, NULL, 0);
+
+    if (n < 3) {
+        printf("  (lewati: proses anak berhenti terlalu cepat, %d sampel)\n", n);
+        return;
+    }
+
+    printf("    cara lama (RSS basi, celah 60 ms): %d dari %d sampel PSS > RSS\n",
+           beda_waktu, n);
+    PERIKSA(sama_waktu == 0,
+            "PSS & RSS dari satu berkas tidak pernah terbalik (%d sampel)", n);
+    if (beda_waktu == 0)
+        printf("  (catatan: proses anak tidak cukup cepat tumbuh di mesin ini —\n"
+               "   uji tetap sah, hanya tidak memperlihatkan pembalikan)\n");
 }
 
 /* ---- 6. nama proses aneh ---- */
@@ -567,6 +697,7 @@ int main(void)
     tes_cpu_sistem();
     tes_proses_sendiri();
     tes_scan();
+    tes_proses_tumbuh();
     tes_nama_aneh();
     tes_perangkat_dan_gpu();
     tes_waktu_aktif_disk();

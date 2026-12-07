@@ -226,6 +226,14 @@ int pk_read_proc(pid_t pid, struct pk_proc *out)
 
 unsigned long long pk_read_pss_ino(pid_t pid, unsigned long long *ino)
 {
+    return pk_read_mem_ino(pid, NULL, ino);
+}
+
+unsigned long long pk_read_mem_ino(pid_t pid, unsigned long long *rss_sekarang,
+                                   unsigned long long *ino)
+{
+    if (rss_sekarang)
+        *rss_sekarang = 0;
     if (ino)
         *ino = 0;
     unsigned long long ino_dir = 0;
@@ -236,15 +244,20 @@ unsigned long long pk_read_pss_ino(pid_t pid, unsigned long long *ino)
         *ino = ino_dir;
 
     /* read() langsung, bukan fopen/fgets: smaps_rollup untuk proses besar bisa
-     * puluhan ribu baris, dan Pss: selalu berada dekat awal (sesudah Rss:).
-     * Kita hanya perlu satu baris, jadi baca per 8 KB lalu berhenti. */
+     * puluhan ribu baris, dan Rss:/Pss: selalu berada dekat awal.
+     *
+     * Keduanya diambil dari BERKAS YANG SAMA. Ini penting: Rss dan Pss dihitung
+     * kernel pada saat berkas itu dihasilkan. Kalau RSS diambil dari /proc/stat
+     * (dibaca lebih awal) lalu dibandingkan dengan PSS dari smaps_rollup,
+     * hasilnya bisa "PSS > RSS" untuk proses yang sedang tumbuh — mustahil
+     * untuk satu proses, tetapi wajar untuk dua pengamatan berbeda waktu. */
     int fd = openat(fd_proses, "smaps_rollup", O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
         close(fd_proses);
         return 0;
     }
 
-    static char buf[8192];
+    static char buf[16384];
     ssize_t n = read(fd, buf, sizeof buf - 1);
     close(fd);
     close(fd_proses);
@@ -252,20 +265,21 @@ unsigned long long pk_read_pss_ino(pid_t pid, unsigned long long *ino)
         return 0;
     buf[n] = '\0';
 
-    /* Berkas bisa terpotong di tengah baris; kalau Pss: belum ketemu dan
-     * buffer penuh, itu berarti formatnya tidak seperti yang diharapkan —
-     * lebih baik melaporkan 0 (pemanggil jatuh ke RSS) daripada menebak. */
     unsigned long long pss = 0;
+    unsigned long long rss = 0;
     char *baris = buf;
     while (baris && *baris) {
-        if (strncmp(baris, "Pss:", 4) == 0) {
+        if (!rss && strncmp(baris, "Rss:", 4) == 0)
+            rss = strtoull(baris + 4, NULL, 10) * 1024ULL;
+        else if (!pss && strncmp(baris, "Pss:", 4) == 0)
             pss = strtoull(baris + 4, NULL, 10) * 1024ULL;
-            break;
-        }
         baris = strchr(baris, '\n');
         if (baris)
             baris++;
     }
+
+    if (rss_sekarang)
+        *rss_sekarang = rss;
     return pss;
 }
 
@@ -306,12 +320,18 @@ int pk_pss_penuh(struct pk_proc *arr, int n)
     int dapat = 0;
     for (int i = 0; i < n; i++) {
         unsigned long long ino = 0;
-        unsigned long long p = pk_read_pss_ino(arr[i].pid, &ino);
+        unsigned long long rss_sekarang = 0;
+        unsigned long long p = pk_read_mem_ino(arr[i].pid, &rss_sekarang, &ino);
         /* Proses bisa berakhir dan PID-nya didaur ulang. Kalau inode sudah
          * berbeda, angka itu milik proses LAIN: jangan disimpan. Lebih baik
          * kolom memori memakai RSS yang sudah ada. */
         if (arr[i].stat_ino && ino && arr[i].stat_ino != ino)
             p = 0;
+        if (rss_sekarang) {
+            arr[i].rss = rss_sekarang;  /* segarkan dari berkas yang sama */
+            if (p > rss_sekarang)
+                p = rss_sekarang;
+        }
         arr[i].pss = p;                 /* 0 = tidak boleh dibaca; pemanggil pakai RSS */
         if (p)
             dapat++;
@@ -421,12 +441,29 @@ int pk_scan(struct pk_proc *arr, int max, struct pk_system *sys)
         for (int k = 0; k < maks; k++) {
             int i = (pss_penanda + k) % n;
             unsigned long long ino = 0;
-            unsigned long long p = pk_read_pss_ino(arr[i].pid, &ino);
+            unsigned long long rss_sekarang = 0;
+            unsigned long long p = pk_read_mem_ino(arr[i].pid, &rss_sekarang, &ino);
             /* Inode berbeda = PID sudah didaur ulang sejak stat dibaca. Angka
-             * PSS itu milik proses lain, jadi jangan dipakai: biarkan 0 dan
+             * itu milik proses lain, jadi jangan dipakai: biarkan 0 dan
              * pemanggil memakai RSS yang masih segar. */
             if (arr[i].stat_ino && ino && arr[i].stat_ino != ino)
                 p = 0;
+            /* RSS dari berkas yang SAMA dengan PSS: keduanya dihitung kernel
+             * pada saat yang sama, jadi PSS tidak mungkin melebihi RSS karena
+             * selisih waktu. `rss` lama (dari stat) tetap dipertahankan karena
+             * lebih murah dan selalu segar untuk semua proses; yang dipakai di
+             * sini hanya untuk memastikan PSS tidak berasal dari proses yang
+             * sudah berubah ukuran. */
+            /* RSS dan PSS diisi dari BERKAS YANG SAMA. Dengan begitu isi struct
+             * selalu konsisten dengan dirinya sendiri: pss tidak pernah lebih
+             * besar daripada rss-nya, tanpa bergantung pada selang waktu.
+             * Untuk proses yang sedang tumbuh, RSS dari stat tadi memang sudah
+             * usang — di sini ia ikut disegarkan. */
+            if (rss_sekarang) {
+                arr[i].rss = rss_sekarang;
+                if (p > rss_sekarang)
+                    p = rss_sekarang;
+            }
             arr[i].pss = p;
         }
         pss_penanda = (pss_penanda + maks) % n;

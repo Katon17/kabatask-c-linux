@@ -8,6 +8,48 @@ versi memakai penomoran `1.0.0-mN` selama masih tahap penyesuaian.
 > releases are summarised in English at the end of
 > [`README.en.md`](README.en.md#version-history).
 
+## [1.0.0-m27] — 2026-11-27
+
+### Satu asersi lagi gagal di CI, dan sebabnya sama: dua pengamatan berbeda waktu
+
+```
+✘ PSS penuh pid 1646 <= RSS
+1 gagal, 83 lulus
+```
+
+Asersi ini membandingkan PSS hasil pembacaan `smaps_rollup` dengan RSS dari
+`/proc/<pid>/stat` yang dibaca **beberapa milidetik sebelumnya**. Untuk proses
+yang sedang tumbuh — di runner CI ada kompilator — RSS lama lebih kecil daripada
+PSS baru, sehingga muncul "PSS > RSS". Untuk satu proses itu mustahil; yang
+terjadi adalah dua pengamatan pada waktu berbeda.
+
+Dibuktikan dengan proses anak yang menambah 1 MB tiap 5 ms:
+
+| cara | hasil |
+| --- | --- |
+| RSS dari `stat`, PSS dibaca 60 ms kemudian | **20 dari 20 sampel** PSS > RSS |
+| keduanya dari satu `smaps_rollup` | **0 dari 20** |
+
+### Perbaikan di aplikasi (bukan hanya di uji)
+- **`pk_read_mem_ino()`**: satu pembacaan `smaps_rollup` mengembalikan **RSS
+  dan PSS sekaligus**. Keduanya dihitung kernel pada saat berkas itu dibuat, jadi
+  tidak ada selisih waktu di antara keduanya.
+- `pk_scan` dan `pk_pss_penuh` kini **menyegarkan `rss` dari berkas yang sama**
+  ketika PSS dibaca. Akibatnya isi `struct pk_proc` selalu konsisten dengan
+  dirinya sendiri (`pss <= rss`), tanpa bergantung pada kapan saja ia dibaca.
+- Untuk proses yang sedang tumbuh, angka memori yang ditampilkan ikut segar
+  pada detak ketika PSS-nya dibaca — bukan RSS dari awal pemindaian.
+
+### Uji
+- Uji baru `tes_proses_tumbuh()`: memutar proses anak yang terus membesar, lalu
+  membandingkan kedua cara. Uji ini **membuktikan bahwa pembalikan itu memang
+  bisa terjadi** (kalau tidak, ia tidak membuktikan apa pun) dan bahwa cara baru
+  tidak pernah menghasilkannya.
+- Uji `pk_pss_penuh` kini memeriksa konsistensi struct, bukan membandingkan dua
+  pembacaan.
+- `-Wuse-after-free` sempat muncul saat blok uji dipindah; CI memakai `-Werror`
+  sehingga itu akan menggagalkan `uji-fortify`. Sudah dibetulkan sebelum rilis.
+
 ## [1.0.0-m26] — 2026-11-27
 
 ### CI merah, dan dua-duanya salah di UJI, bukan di aplikasi

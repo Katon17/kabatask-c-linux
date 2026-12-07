@@ -169,6 +169,21 @@ unsigned long long pk_read_pss(pid_t pid);
  * kalau tidak boleh dibaca / tidak ada. */
 unsigned long long pk_read_pss_ino(pid_t pid, unsigned long long *ino);
 
+/* Paling akurat: PSS **dan** RSS dari satu pembacaan smaps_rollup yang sama.
+ *
+ * Inilah cara membandingkan keduanya dengan benar. RSS dari /proc/<pid>/stat
+ * dihitung kernel pada saat berkas itu dibaca; kalau prosesnya sedang tumbuh
+ * (kompilasi, aplikasi yang memuat berkas), RSS beberapa milidetik kemudian
+ * sudah lebih besar — dan PSS dari smaps_rollup bisa tampak melebihi RSS lama
+ * itu. Untuk satu proses "PSS > RSS" mustahil; yang terjadi adalah dua
+ * pengamatan pada waktu berbeda. Di sini keduanya berasal dari berkas yang
+ * sama, jadi selalu konsisten.
+ *
+ * *rss_sekarang dan *ino boleh NULL. Mengembalikan PSS (bita), atau 0 kalau
+ * prosesnya tidak ada / tidak boleh dibaca. */
+unsigned long long pk_read_mem_ino(pid_t pid, unsigned long long *rss_sekarang,
+                                   unsigned long long *ino);
+
 /* Jumlah proses yang PSS-nya dibaca ulang pada satu panggilan pk_scan.
  *
  * Ini barisan berjalan (round-robin), bukan sampel acak: setiap panggilan
