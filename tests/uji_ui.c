@@ -139,6 +139,103 @@ static const char *teks(Tcl_Interp *i, const char *perintah)
     return tujuan;
 }
 
+
+/* Jalankan proses tidur dengan nama berkas yang UNIK ("uji-tdr-<pid uji>").
+ *
+ * Uji lama memakai `sh -c 'exec sleep 60'`. Nama "sleep" bisa tersaring oleh
+ * sakelar "Tampilkan proses sistem" (nama berkas 15 karakter pertama dipakai
+ * sebagai nama proses), dan di kontainer COW nama itu bisa tidak muncul sama
+ * sekali — akibatnya baris proses tidak ditemukan dan uji penandaan gagal
+ * (CI m37/m38: "baris proses bisa ditandai: pid=4091 baris=").
+ *
+ * Dengan menyalin /bin/sleep ke /tmp dengan nama unik, barisnya pasti ada,
+ * pasti terlihat, dan tidak bergantung pada isi daftar nama sistem.
+ * Hasil: pid proses (>0) atau -1. */
+static int jalankan_tidur_unik(char *nama, size_t panjang)
+{
+    const char *sumber = access("/bin/sleep", X_OK) == 0 ? "/bin/sleep"
+                       : access("/usr/bin/sleep", X_OK) == 0 ? "/usr/bin/sleep"
+                       : NULL;
+    if (!sumber)
+        return -1;
+    /* comm dipotong kernel jadi 15 karakter: "uji-tdr-" + 7 digit = 15 */
+    snprintf(nama, panjang, "uji-tdr-%d", (int)(getpid() % 10000000));
+
+    char tujuan[128];
+    snprintf(tujuan, sizeof tujuan, "/tmp/%s", nama);
+
+    /* salin dulu (tanpa shell, supaya tidak ada masalah kutip) */
+    int masuk = open(sumber, O_RDONLY);
+    if (masuk < 0)
+        return -1;
+    int keluar = open(tujuan, O_WRONLY | O_CREAT | O_TRUNC, 0755);
+    if (keluar < 0) {
+        close(masuk);
+        return -1;
+    }
+    char buf[4096];
+    ssize_t n;
+    while ((n = read(masuk, buf, sizeof buf)) > 0) {
+        ssize_t tulis = 0;
+        while (tulis < n) {
+            ssize_t w = write(keluar, buf + tulis, (size_t)(n - tulis));
+            if (w <= 0) {
+                close(masuk);
+                close(keluar);
+                return -1;
+            }
+            tulis += w;
+        }
+    }
+    close(masuk);
+    close(keluar);
+
+    /* jalankan: nama proses = basename(tujuan) = nama unik */
+    pid_t anak = fork();
+    if (anak == 0) {
+        execl(tujuan, tujuan, "60", (char *)NULL);
+        _exit(127);
+    }
+    return anak > 0 ? (int)anak : -1;
+}
+
+/* Hapus berkas proses unik (dipanggil setelah uji selesai). */
+static void bersihkan_tidur_unik(const char *nama)
+{
+    char jalur[160];
+    snprintf(jalur, sizeof jalur, "/tmp/%s", nama);
+    unlink(jalur);
+}
+
+/* Tunggu sampai proses dengan nama itu benar-benar terlihat di tabel UI.
+ * Hasil: id baris (kosong kalau tidak ketemu dalam batas waktu). */
+static int tunggu_baris_nama(Tcl_Interp *i, struct pk_ui *ui, const char *nama,
+                             char *keluar, size_t panjang, int *jumlah_baris)
+{
+    char skrip[600];
+    for (int putaran = 0; putaran < 40; putaran++) {
+        pk_ui_detak(ui);
+        Tcl_Eval(i, "update");
+        snprintf(skrip, sizeof skrip,
+                 "set ::b {}; "
+                 "foreach r [.batang.isi.tumpuk.proses.bingkai.t children {}] {"
+                 "  if {[string match {*%s*} [.batang.isi.tumpuk.proses.bingkai.t "
+                 "item $r -text]]} {set ::b $r; break}"
+                 "}; set ::b", nama);
+        if (Tcl_Eval(i, skrip) == TCL_OK && Tcl_GetStringResult(i)[0]) {
+            snprintf(keluar, panjang, "%s", Tcl_GetStringResult(i));
+            *jumlah_baris = angka(i, "llength "
+                                     "[.batang.isi.tumpuk.proses.bingkai.t "
+                                     "children {}]");
+            return 0;
+        }
+        struct timespec j = {0, 100000000L};
+        nanosleep(&j, NULL);
+    }
+    *jumlah_baris = atoi(Tcl_GetStringResult(i));
+    return -1;
+}
+
 int main(void)
 {
     Tcl_Interp *i = Tcl_CreateInterp();
@@ -651,176 +748,111 @@ int main(void)
         Tcl_Eval(i, "kabatask_kinerja 0");
     }
 
-    /* ---- m13: Akhiri tugas benar-benar mengakhiri proses ---- */
+    /* ---- m13: Akhiri tugas benar-benar mengakhiri proses ----
+     * Proses uji memakai nama UNIK (salinan /bin/sleep di /tmp), bukan
+     * "sleep": nama "sleep" bisa tersaring oleh sakelar "Tampilkan proses
+     * sistem" atau tidak muncul sama sekali di kontainer, sehingga barisnya
+     * tidak ditemukan dan uji gagal padahal aplikasinya benar. */
     {
         Tcl_Eval(i, "kabatask_halaman 0");
         Tcl_Eval(i, "update");
-        /* jalankan proses tidur yang mudah dikenali */
-        if (system("sh -c 'exec sleep 60' & echo $! > /tmp/uji_akhiri.pid") == 0) {
-            char isi[32] = "";
-            FILE *f = fopen("/tmp/uji_akhiri.pid", "r");
-            if (f) {
-                if (!fgets(isi, sizeof isi, f))
-                    isi[0] = '\0';
-                fclose(f);
+        char nama_uji[32] = "";
+        int pid = jalankan_tidur_unik(nama_uji, sizeof nama_uji);
+        periksa("proses uji bernama unik bisa dijalankan", pid > 0 && nama_uji[0],
+                pid > 0 ? nama_uji : "sumber sleep tidak ditemukan");
+        if (pid > 0) {
+            char baris_uji[64] = "";
+            int jumlah = 0;
+            int ketemu = tunggu_baris_nama(i, ui, nama_uji, baris_uji,
+                                           sizeof baris_uji, &jumlah);
+            snprintf(catatan, sizeof catatan, "%s -> baris=[%s] (%d baris tabel)",
+                     nama_uji, baris_uji, jumlah);
+            periksa("baris proses uji muncul di tabel", ketemu == 0 && jumlah > 0,
+                    catatan);
+
+            if (ketemu == 0) {
+                char skrip[400];
+                snprintf(skrip, sizeof skrip,
+                         ".batang.isi.tumpuk.proses.bingkai.t selection set {%s};"
+                         " update; .batang.isi.tumpuk.proses.cari.akhir cget -state",
+                         baris_uji);
+                Tcl_Eval(i, skrip);
+                snprintf(catatan, sizeof catatan, "state=%s", Tcl_GetStringResult(i));
+                periksa("tombol Akhiri tugas aktif setelah baris dipilih",
+                        strcmp(Tcl_GetStringResult(i), "normal") == 0, catatan);
             }
-            int pid = atoi(isi);
-            /* Tunggu sampai proses uji benar-benar berjalan dan namanya sudah
-             * pasti (sama seperti blok penandaan). Tanpa ini baris tabel bisa
-             * masih bernama "sh" sementara prosesnya sudah "sleep", dan
-             * SIGTERM ke pid yang belum siap bisa tidak berpengaruh apa-apa.
-             * Di kontainer, proses bisa butuh lebih dari 1,2 detik untuk
-             * muncul — dulu batasnya 6 x 200 ms dan uji menjadi rapuh. */
-            int ada = 0;
-            for (int putaran = 0; putaran < 40 && !ada; putaran++) {
+
+            int rc = pk_akhiri_proses(pid, 0);
+            int masih = 1;
+            for (int putaran = 0; putaran < 30 && masih; putaran++) {
                 struct timespec j = {0, 100000000L};
                 nanosleep(&j, NULL);
-                char jalur[64], comm[64] = "";
-                snprintf(jalur, sizeof jalur, "/proc/%d/comm", pid);
-                FILE *fc = fopen(jalur, "r");
-                if (fc) {
-                    if (!fgets(comm, sizeof comm, fc))
-                        comm[0] = '\0';
-                    fclose(fc);
-                }
-                if (strstr(comm, "sleep") != NULL)
-                    ada = 1;
+                masih = pk_masih_hidup(pid);
             }
-            snprintf(catatan, sizeof catatan, "pid=%d ditemukan=%d", pid, ada);
-            periksa("proses uji muncul di daftar", ada > 0, catatan);
+            if (masih)
+                pk_akhiri_proses(pid, 1);
+            /* Proses uji adalah ANAK proses uji ini. Tanpa waitpid, anak yang
+             * sudah mati tetap terlihat sebagai zombie di /proc sehingga
+             * barisnya masih ada di tabel. Pungut di sini. */
+            waitpid((pid_t)pid, NULL, 0);
+            snprintf(catatan, sizeof catatan, "rc=%d hidup=%d (%s)", rc, masih,
+                     nama_uji);
+            periksa("Akhiri tugas menghentikan proses (SIGTERM)",
+                    rc == 0 && !masih, catatan);
 
-            if (ada > 0) {
-                /* pilih salah satu baris proses tunggal, lalu pastikan tombol
-                 * Akhiri tugas menjadi aktif (dialog konfirmasi sendiri tidak
-                 * bisa ditekan di uji). */
-                int dipilih = 0;
-                int jumlah = angka(i, "llength [.batang.isi.tumpuk.proses.bingkai.t children {}]");
-                for (int k = 0; k < jumlah && !dipilih; k++) {
-                    char skrip[400];
-                    snprintf(skrip, sizeof skrip,
-                             "set ::baris [lindex [.batang.isi.tumpuk.proses.bingkai.t "
-                             "children {}] %d]; "
-                             ".batang.isi.tumpuk.proses.bingkai.t selection set $::baris; "
-                             "update; "
-                             ".batang.isi.tumpuk.proses.cari.akhir cget -state", k);
-                    if (Tcl_Eval(i, skrip) == TCL_OK &&
-                        strcmp(Tcl_GetStringResult(i), "normal") == 0)
-                        dipilih = 1;
-                }
-                periksa("tombol Akhiri tugas aktif setelah baris dipilih", dipilih, "");
+            snprintf(catatan, sizeof catatan, "pid1=%d diri=%d",
+                     pk_akhiri_proses(1, 0), pk_akhiri_proses((int)getpid(), 0));
+            periksa("Akhiri tugas menolak PID 1 dan dirinya sendiri",
+                    pk_akhiri_proses(1, 0) == -1 &&
+                        pk_akhiri_proses((int)getpid(), 0) == -1, catatan);
 
-                int rc = pk_akhiri_proses(pid, 0);
-                /* Tunggu sampai 3 detik: satu SIGTERM bisa butuh waktu, dan
-                 * di kontainer yang lambat 400 ms tidak cukup. Kalau masih
-                 * hidup, kirim SIGKILL supaya proses uji tidak tertinggal. */
-                int masih = 1;
-                for (int putaran = 0; putaran < 30 && masih; putaran++) {
-                    struct timespec j = {0, 100000000L};
-                    nanosleep(&j, NULL);
-                    masih = pk_masih_hidup(pid);
-                }
-                if (masih)
-                    pk_akhiri_proses(pid, 1);
-                snprintf(catatan, sizeof catatan,
-                         "rc=%d hidup=%d (ditembak pid %d)", rc, masih, pid);
-                periksa("Akhiri tugas menghentikan proses (SIGTERM)",
-                        rc == 0 && !masih, catatan);
-
-                snprintf(catatan, sizeof catatan, "pid1=%d diri=%d",
-                         pk_akhiri_proses(1, 0), pk_akhiri_proses((int)getpid(), 0));
-                periksa("Akhiri tugas menolak PID 1 dan dirinya sendiri",
-                        pk_akhiri_proses(1, 0) == -1 &&
-                            pk_akhiri_proses((int)getpid(), 0) == -1, catatan);
-            }
+            bersihkan_tidur_unik(nama_uji);
         }
     }
 
     /* ---- m14: penandaan baris bertahan setelah tabel digambar ulang ----
-     * Memakai proses tidur panjang (sleep 60) supaya barisnya pasti masih ada
-     * selama uji; menandai proses yang berumur pendek memang seharusnya
-     * kehilangan tandanya ketika prosesnya berakhir. */
+     * Memakai proses bernama unik supaya barisnya pasti ada dan terlihat. */
     {
         Tcl_Eval(i, "kabatask_halaman 0");
         Tcl_Eval(i, "update");
-        if (system("sh -c 'exec sleep 60' & echo $! > /tmp/uji_tanda.pid") == 0) {
-            char isi[32] = "";
-            FILE *f = fopen("/tmp/uji_tanda.pid", "r");
-            if (f) {
-                if (!fgets(isi, sizeof isi, f))
-                    isi[0] = '\0';
-                fclose(f);
-            }
-            int pid = atoi(isi);
-
-            /* Tunggu sampai prosesnya benar-benar sudah menjadi "sleep".
-             * Tanpa ini, pada mesin lambat (kontainer CI) proses masih "sh"
-             * saat tabel digambar, sehingga mencocokkan "(pid)" di teks baris
-             * gagal dan tanda tidak pernah terpasang. */
-            for (int putaran = 0; putaran < 40; putaran++) {
-                struct timespec j = {0, 100000000L};
-                nanosleep(&j, NULL);
-                char jalur[64], comm[64] = "";
-                snprintf(jalur, sizeof jalur, "/proc/%d/comm", pid);
-                FILE *fc = fopen(jalur, "r");
-                if (fc) {
-                    if (!fgets(comm, sizeof comm, fc))
-                        comm[0] = '\0';
-                    fclose(fc);
-                }
-                if (strstr(comm, "sleep") != NULL)
-                    break;
-            }
-
-            /* tunggu barisnya muncul, lalu tandai (lewat event sungguhan) */
-            int terpilih = 0;
+        char nama_uji[32] = "";
+        int pid = jalankan_tidur_unik(nama_uji, sizeof nama_uji);
+        if (pid > 0) {
             char salinan[64] = "";
-            for (int putaran = 0; putaran < 20 && !terpilih; putaran++) {
-                struct timespec j = {0, 250000000L};
-                nanosleep(&j, NULL);
-                pk_ui_detak(ui);
-                Tcl_Eval(i, "update");
-                char skrip[500];
-                snprintf(skrip, sizeof skrip,
-                         "set ::b {}; "
-                         "foreach r [.batang.isi.tumpuk.proses.bingkai.t children {}] {"
-                         "if {[string match {*(%d)} [.batang.isi.tumpuk.proses.bingkai.t "
-                         "item $r -text]]} {set ::b $r; break}}; "
-                         "if {$::b ne {}} {"
-                         ".batang.isi.tumpuk.proses.bingkai.t selection set $::b; "
-                         "update}; set ::b", pid);
-                if (Tcl_Eval(i, skrip) == TCL_OK && Tcl_GetStringResult(i)[0]) {
-                    terpilih = 1;
-                    snprintf(salinan, sizeof salinan, "%s", Tcl_GetStringResult(i));
-                }
-            }
-            snprintf(catatan, sizeof catatan, "pid=%d baris=%s", pid, salinan);
-            periksa("baris proses bisa ditandai", terpilih, catatan);
+            int jumlah = 0;
+            int ketemu = tunggu_baris_nama(i, ui, nama_uji, salinan,
+                                           sizeof salinan, &jumlah);
+            snprintf(catatan, sizeof catatan, "%s pid=%d baris=[%s] (%d baris)",
+                     nama_uji, pid, salinan, jumlah);
+            periksa("baris proses bisa ditandai", ketemu == 0, catatan);
 
-            /* tiga detak: tabel dibangun ulang, tanda harus tetap di baris itu */
+            char skrip[400];
+            snprintf(skrip, sizeof skrip,
+                     ".batang.isi.tumpuk.proses.bingkai.t selection set {%s}; update",
+                     salinan);
+            Tcl_Eval(i, skrip);
             for (int k = 0; k < 3; k++) {
                 pk_ui_detak(ui);
                 Tcl_Eval(i, "update");
             }
-            const char *sesudah = teks(i, ".batang.isi.tumpuk.proses.bingkai.t selection");
-            snprintf(catatan, sizeof catatan, "sebelum=%s sesudah=[%s] baris=%s", salinan,
-                     sesudah, teks(i, "llength "
-                                       "[.batang.isi.tumpuk.proses.bingkai.t "
-                                       "children {}]"));
+            const char *sesudah =
+                teks(i, ".batang.isi.tumpuk.proses.bingkai.t selection");
+            snprintf(catatan, sizeof catatan, "sebelum=[%s] sesudah=[%s]", salinan,
+                     sesudah);
             periksa("penandaan bertahan setelah 3 detak (tidak hilang)",
                     salinan[0] && strcmp(salinan, sesudah) == 0, catatan);
             periksa("tombol Akhiri tugas tetap aktif setelah 3 detak",
                     strcmp(teks(i, ".batang.isi.tumpuk.proses.cari.akhir cget -state"),
                            "normal") == 0, "");
 
-            /* pilihan mengikuti PID: kalau prosesnya berakhir, tanda dilepas */
             pk_akhiri_proses(pid, 0);
-            /* beri waktu sampai 3 detik, lalu SIGKILL kalau perlu */
             for (int putaran = 0; putaran < 30 && pk_masih_hidup(pid); putaran++) {
                 struct timespec j = {0, 100000000L};
                 nanosleep(&j, NULL);
             }
             if (pk_masih_hidup(pid))
                 pk_akhiri_proses(pid, 1);
+            waitpid((pid_t)pid, NULL, 0);   /* pungut anak -> barisnya hilang */
             pk_ui_detak(ui);
             Tcl_Eval(i, "update");
             snprintf(catatan, sizeof catatan, "selection=[%s]",
@@ -828,6 +860,8 @@ int main(void)
             periksa("tanda dilepas otomatis setelah prosesnya berakhir",
                     teks(i, ".batang.isi.tumpuk.proses.bingkai.t selection")[0] == '\0',
                     catatan);
+
+            bersihkan_tidur_unik(nama_uji);
         }
     }
 

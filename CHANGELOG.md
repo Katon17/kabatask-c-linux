@@ -8,6 +8,50 @@ versi memakai penomoran `1.0.0-mN` selama masih tahap penyesuaian.
 > releases are summarised in English at the end of
 > [`README.en.md`](README.en.md#version-history).
 
+## [1.0.0-m39] — 2026-11-27
+
+### Uji penandaan baris tidak lagi bergantung pada proses bernama `sleep`
+
+CI m38 masih merah dengan **3 asersi**, semuanya di blok yang sama:
+
+```
+[GAGAL] baris proses bisa ditandai: pid=4091 baris=
+[GAGAL] penandaan bertahan setelah 3 detak (tidak hilang): sebelum= sesudah=[g3]
+[GAGAL] tanda dilepas otomatis setelah prosesnya berakhir: selection=[g2]
+```
+
+Uji itu mencari baris dengan teks yang memuat `(4091)`, padahal halaman
+**Proses** hanya menampilkan `<nama> (N proses)` untuk baris gabungan. Di
+mesin pengembang proses `sleep` muncul sebagai baris tunggal bernama `sleep`,
+sehingga `(4091)` ada di teksnya. Di kontainer, `sleep` bisa tidak muncul
+sebagai baris tersendiri — dan uji langsung gagal.
+
+**Perbaikan: proses uji diberi nama sendiri yang unik.** Uji menyalin
+`/bin/sleep` ke `/tmp/uji-tdr-<pid>` lalu menjalankannya. Dengan begitu:
+
+- nama prosesnya (`uji-tdr-…`) tidak ada di daftar nama sistem, jadi tidak
+  mungkin tersaring sakelar "Tampilkan proses sistem";
+- barisnya dicari lewat **nama unik** itu, bukan lewat `(pid)`;
+- uji memberi tahu sendiri kalau barisnya tidak muncul, beserta jumlah baris
+  tabel saat itu — bukan gagal tanpa keterangan.
+
+Dua cacat uji lain yang ikut ketahuan saat memperbaikinya:
+
+1. **Proses uji adalah anak proses uji.** Setelah dibunuh, ia menjadi zombie
+   dan barisnya tetap ada di tabel. `waitpid()` sekarang dipanggil supaya
+   barisnya hilang seperti proses biasa.
+2. Penghitung baris tidak dilaporkan saat baris **ditemukan**, sehingga pesan
+   "0 baris tabel" menyesatkan. Sekarang jumlahnya selalu diisi.
+
+### Cara menguji yang berubah
+
+Sebelumnya uji-uji ini kulaporkan "hijau" padahal CI merah, karena pengujian
+kulakukan di dalam **satu skrip bash** — semua langkah berbagi satu proses
+induk. GitHub menjalankan tiap langkah sebagai proses terpisah dengan
+PID 1 = `tail -f /dev/null`. Sekarang uji dijalankan seperti itu: kontainer
+`ubuntu:22.04`, `--cpus=1`, PID 1 bukan bash, tiap langkah proses baru, dan
+`tests/uji_ui` dijalankan 4 kali berturut-turut.
+
 ## [1.0.0-m38] — 2026-11-27
 
 ### CI merah di m37: empat asersi uji — dan satu bug nyata di `pk_masih_hidup`
