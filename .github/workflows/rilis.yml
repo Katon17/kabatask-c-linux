@@ -89,14 +89,19 @@ jobs:
           body: |
             Lihat [CHANGELOG.md](CHANGELOG.md) untuk rincian perubahan.
 
+            Ini rilis **TERBARU** (tidak ditandai *pre-release*), jadi tautan
+            "Latest" di repo selalu menunjuk ke sini.
+
             ## Pasang
             ```bash
             sudo apt install ./kabatask-c_*_amd64.deb
+            kabatask-c --tcl            # pastikan pustaka & skrip Tcl satu versi
             kabatask-c --periksa
-            kabatask-shortcut pasang     # entri menu + pintasan (tanpa sudo)
+            kabatask-shortcut pasang    # entri menu + pintasan (tanpa sudo)
             ```
 
-            Butuh glibc >= 2.35 (Ubuntu 22.04 / Mint 21 ke atas).
+            Butuh glibc >= 2.34, libtcl8.6, dan libtk8.6 — ketiganya sudah
+            terpasang bawaan di Ubuntu 22.04 / Mint 21 ke atas. Tidak butuh Python.
           files: |
             paket/kabatask-c_*_amd64.deb
             paket/SHA256.txt
