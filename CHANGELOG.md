@@ -8,6 +8,55 @@ versi memakai penomoran `1.0.0-mN` selama masih tahap penyesuaian.
 > releases are summarised in English at the end of
 > [`README.en.md`](README.en.md#version-history).
 
+## [1.0.0-m38] — 2026-11-27
+
+### CI merah di m37: empat asersi uji — dan satu bug nyata di `pk_masih_hidup`
+
+CI m37 (yang akhirnya berjalan setelah m37 memperbaiki `container:`) gagal
+dengan **4 asersi**. Keempatnya lolos di mesin pengembang, jadi ini soal
+lingkungan — tetapi satu di antaranya membuka bug sungguhan.
+
+```
+[GAGAL] Akhiri tugas menghentikan proses (SIGTERM): rc=0 hidup=1
+[GAGAL] baris proses bisa ditandai: pid=4087 baris=
+[GAGAL] penandaan bertahan setelah 3 detak (tidak hilang): sebelum= sesudah=[g3]
+[GAGAL] tanda dilepas otomatis setelah prosesnya berakhir: selection=[g2]
+```
+
+**Bug nyata: zombie dianggap hidup.** `pk_masih_hidup()` hanya memeriksa
+apakah `/proc/<pid>` ada. Folder itu **masih ada untuk proses zombie**. Di
+kontainer, PID 1 sering bukan init yang memungut anak yatim, sehingga `sleep`
+yang sudah di-SIGTERM menggantung sebagai zombie selamanya:
+
+| | sebelum m38 | m38 |
+| --- | --- | --- |
+| `/proc/<pid>` ada | dianggap hidup | diperiksa `/proc/<pid>/stat` |
+| proses zombie (`Z`) | dianggap hidup → SIGTERM tampak gagal | dianggap **sudah mati** |
+
+Sekarang `pk_masih_hidup()` membaca kolom `state` dari `/proc/<pid>/stat`
+(mengambil `)` **terakhir**, karena nama proses boleh memuat kurung) dan
+mengembalikan 0 untuk `Z`, `X`, atau `x`. Asersi baru di `tests/test_proc.c`
+membuat zombie sungguhan (fork, anak `_exit`, induk sengaja tidak `wait`) dan
+membuktikan hasilnya 0 — sekaligus membuktikan anak yang benar-benar berjalan
+tetap 1.
+
+**Tiga asersi lain: waktu tunggu terlalu pendek.** Di mesin lambat,
+`sh -c 'exec sleep 60'` belum tentu sudah berganti nama menjadi `sleep`
+dalam 400 ms:
+
+- uji "Akhiri tugas" kini menunggu sampai `/proc/<pid>/comm` berisi `sleep`
+  (sampai 4 detik), bukan menebak 1,2 detik;
+- SIGTERM diberi waktu sampai 3 detik sebelum dinyatakan gagal, lalu
+  `SIGKILL` supaya proses uji tidak tertinggal;
+- uji penandaan baris menunggu hal yang sama sebelum mencocokkan `(pid)` di
+  teks baris, dan batas putarannya dinaikkan 8 → 20.
+
+**Bukti.** Isi 13 langkah CI dijalankan di kontainer `ubuntu:22.04` dengan
+**PID 1 = bash** (kondisi yang memicu kegagalan): semua lolos, dan
+`tests/uji_ui` dijalankan **3 kali berturut-turut** tanpa satu pun zombie
+tertinggal. Di mesin pengembang: `make test` 102 asersi, `asan` bersih,
+`-Werror` bersih, uji UI lolos.
+
 ## [1.0.0-m37] — 2026-11-27
 
 ### CI dan Rilis benar-benar berjalan di kontainer Ubuntu 22.04

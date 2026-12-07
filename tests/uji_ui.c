@@ -665,15 +665,25 @@ int main(void)
                 fclose(f);
             }
             int pid = atoi(isi);
-            /* tunggu sampai muncul di daftar proses KabaTask-C */
+            /* Tunggu sampai proses uji benar-benar berjalan dan namanya sudah
+             * pasti (sama seperti blok penandaan). Tanpa ini baris tabel bisa
+             * masih bernama "sh" sementara prosesnya sudah "sleep", dan
+             * SIGTERM ke pid yang belum siap bisa tidak berpengaruh apa-apa.
+             * Di kontainer, proses bisa butuh lebih dari 1,2 detik untuk
+             * muncul — dulu batasnya 6 x 200 ms dan uji menjadi rapuh. */
             int ada = 0;
-            for (int putaran = 0; putaran < 6 && !ada; putaran++) {
-                struct timespec j = {0, 200000000L};
+            for (int putaran = 0; putaran < 40 && !ada; putaran++) {
+                struct timespec j = {0, 100000000L};
                 nanosleep(&j, NULL);
-                pk_ui_detak(ui);
-                Tcl_Eval(i, "update");
-                /* cari lewat /proc: grupnya tepat satu proses? */
-                if (pk_masih_hidup(pid))
+                char jalur[64], comm[64] = "";
+                snprintf(jalur, sizeof jalur, "/proc/%d/comm", pid);
+                FILE *fc = fopen(jalur, "r");
+                if (fc) {
+                    if (!fgets(comm, sizeof comm, fc))
+                        comm[0] = '\0';
+                    fclose(fc);
+                }
+                if (strstr(comm, "sleep") != NULL)
                     ada = 1;
             }
             snprintf(catatan, sizeof catatan, "pid=%d ditemukan=%d", pid, ada);
@@ -700,12 +710,21 @@ int main(void)
                 periksa("tombol Akhiri tugas aktif setelah baris dipilih", dipilih, "");
 
                 int rc = pk_akhiri_proses(pid, 0);
-                struct timespec j = {0, 400000000L};
-                nanosleep(&j, NULL);
-                snprintf(catatan, sizeof catatan, "rc=%d hidup=%d", rc,
-                         pk_masih_hidup(pid));
+                /* Tunggu sampai 3 detik: satu SIGTERM bisa butuh waktu, dan
+                 * di kontainer yang lambat 400 ms tidak cukup. Kalau masih
+                 * hidup, kirim SIGKILL supaya proses uji tidak tertinggal. */
+                int masih = 1;
+                for (int putaran = 0; putaran < 30 && masih; putaran++) {
+                    struct timespec j = {0, 100000000L};
+                    nanosleep(&j, NULL);
+                    masih = pk_masih_hidup(pid);
+                }
+                if (masih)
+                    pk_akhiri_proses(pid, 1);
+                snprintf(catatan, sizeof catatan,
+                         "rc=%d hidup=%d (ditembak pid %d)", rc, masih, pid);
                 periksa("Akhiri tugas menghentikan proses (SIGTERM)",
-                        rc == 0 && !pk_masih_hidup(pid), catatan);
+                        rc == 0 && !masih, catatan);
 
                 snprintf(catatan, sizeof catatan, "pid1=%d diri=%d",
                          pk_akhiri_proses(1, 0), pk_akhiri_proses((int)getpid(), 0));
@@ -733,10 +752,29 @@ int main(void)
             }
             int pid = atoi(isi);
 
+            /* Tunggu sampai prosesnya benar-benar sudah menjadi "sleep".
+             * Tanpa ini, pada mesin lambat (kontainer CI) proses masih "sh"
+             * saat tabel digambar, sehingga mencocokkan "(pid)" di teks baris
+             * gagal dan tanda tidak pernah terpasang. */
+            for (int putaran = 0; putaran < 40; putaran++) {
+                struct timespec j = {0, 100000000L};
+                nanosleep(&j, NULL);
+                char jalur[64], comm[64] = "";
+                snprintf(jalur, sizeof jalur, "/proc/%d/comm", pid);
+                FILE *fc = fopen(jalur, "r");
+                if (fc) {
+                    if (!fgets(comm, sizeof comm, fc))
+                        comm[0] = '\0';
+                    fclose(fc);
+                }
+                if (strstr(comm, "sleep") != NULL)
+                    break;
+            }
+
             /* tunggu barisnya muncul, lalu tandai (lewat event sungguhan) */
             int terpilih = 0;
             char salinan[64] = "";
-            for (int putaran = 0; putaran < 8 && !terpilih; putaran++) {
+            for (int putaran = 0; putaran < 20 && !terpilih; putaran++) {
                 struct timespec j = {0, 250000000L};
                 nanosleep(&j, NULL);
                 pk_ui_detak(ui);
@@ -776,8 +814,13 @@ int main(void)
 
             /* pilihan mengikuti PID: kalau prosesnya berakhir, tanda dilepas */
             pk_akhiri_proses(pid, 0);
-            struct timespec j = {0, 400000000L};
-            nanosleep(&j, NULL);
+            /* beri waktu sampai 3 detik, lalu SIGKILL kalau perlu */
+            for (int putaran = 0; putaran < 30 && pk_masih_hidup(pid); putaran++) {
+                struct timespec j = {0, 100000000L};
+                nanosleep(&j, NULL);
+            }
+            if (pk_masih_hidup(pid))
+                pk_akhiri_proses(pid, 1);
             pk_ui_detak(ui);
             Tcl_Eval(i, "update");
             snprintf(catatan, sizeof catatan, "selection=[%s]",

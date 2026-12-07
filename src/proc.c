@@ -1595,5 +1595,26 @@ int pk_masih_hidup(int pid)
 {
     char jalur[64];
     snprintf(jalur, sizeof jalur, "/proc/%d", pid);
-    return access(jalur, F_OK) == 0;
+    if (access(jalur, F_OK) != 0)
+        return 0;
+    /* Folder /proc/<pid> MASIH ADA untuk proses zombie. Zombie sudah mati,
+     * hanya belum dipungut induknya. Di kontainer, PID 1 sering bukan init
+     * yang memungut anak yatim, sehingga proses yang sudah di-SIGTERM
+     * menggantung sebagai zombie selamanya. Tanpa pemeriksaan ini, "masih
+     * hidup" selalu benar dan penghentian tugas tampak gagal padahal berhasil
+     * (CI m37: rc=0 hidup=1). */
+    snprintf(jalur, sizeof jalur, "/proc/%d/stat", pid);
+    FILE *f = fopen(jalur, "r");
+    if (!f)
+        return 1;
+    char isi[512];
+    size_t n = fread(isi, 1, sizeof isi - 1, f);
+    fclose(f);
+    isi[n] = '\0';
+    /* format: pid (comm) state ... — comm bisa memuat ')' jadi ambil ')' TERAKHIR */
+    char *tutup = strrchr(isi, ')');
+    if (!tutup || tutup[1] != ' ')
+        return 1;
+    char keadaan = tutup[2];
+    return keadaan != 'Z' && keadaan != 'X' && keadaan != 'x';
 }

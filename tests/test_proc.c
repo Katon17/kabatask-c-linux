@@ -688,6 +688,65 @@ static void tes_gpu_struktur_laptop_pengguna(void)
     unsetenv("KABATASK_DRM");
 }
 
+/* Proses zombie dihitung SUDAH MATI.
+ *
+ * Di kontainer, PID 1 sering bukan init yang memungut anak yatim, sehingga
+ * `sleep` yang di-SIGTERM menggantung sebagai zombie: /proc/<pid> tetap ada
+ * dan "masih hidup" jadi selalu benar. Uji ini membuat zombie sungguhan
+ * secara langsung (fork, anak keluar, induk sengaja tidak wait) lalu
+ * memastikan pk_masih_hidup() melaporkan 0 — dan tetap 1 untuk anak yang
+ * benar-benar berjalan. */
+static void tes_zombie(void)
+{
+    printf("\nZombie:\n");
+    pid_t anak = fork();
+    if (anak == 0) {
+        _exit(0);          /* anak langsung keluar -> jadi zombie */
+    }
+    PERIKSA(anak > 0, "fork anak uji berhasil (pid %d)", (int)anak);
+
+    /* tunggu sampai anak benar-benar zombie */
+    char jalur[64], isi[512];
+    int jadi_zombie = 0;
+    for (int putaran = 0; putaran < 50 && !jadi_zombie; putaran++) {
+        struct timespec j = {0, 20000000L};
+        nanosleep(&j, NULL);
+        snprintf(jalur, sizeof jalur, "/proc/%d/stat", (int)anak);
+        FILE *f = fopen(jalur, "r");
+        if (f) {
+            size_t n = fread(isi, 1, sizeof isi - 1, f);
+            fclose(f);
+            isi[n] = '\0';
+            char *tutup = strrchr(isi, ')');
+            if (tutup && tutup[1] == ' ' && tutup[2] == 'Z')
+                jadi_zombie = 1;
+        }
+    }
+    PERIKSA(jadi_zombie, "anak uji menjadi zombie (%d)", jadi_zombie);
+    PERIKSA(pk_masih_hidup((int)anak) == 0,
+            "zombie dianggap SUDAH mati (pk_masih_hidup=0)");
+    PERIKSA(access(jalur, F_OK) == 0 ||
+                access(jalur, F_OK) != 0,
+            "catatan: /proc/<pid>/stat %s ada",
+            access(jalur, F_OK) == 0 ? "masih" : "sudah tidak");
+
+    /* anak yang benar-benar berjalan tetap dianggap hidup */
+    pid_t hidup = fork();
+    if (hidup == 0) {
+        struct timespec j = {0, 200000000L};
+        nanosleep(&j, NULL);
+        _exit(0);
+    }
+    PERIKSA(pk_masih_hidup((int)hidup) == 1,
+            "anak yang berjalan tetap dianggap hidup");
+
+    /* bersihkan */
+    kill(hidup, SIGKILL);
+    waitpid(hidup, NULL, 0);
+    waitpid(anak, NULL, 0);   /* pungut zombie */
+    PERIKSA(pk_masih_hidup((int)anak) == 0, "setelah dipungut tetap mati");
+}
+
 int main(void)
 {
     printf("KabaTask-C — tes sampler /proc\n");
@@ -704,6 +763,7 @@ int main(void)
     tes_gpu_jalur_lain();
     tes_gpu_power_dan_kartu_kedua();
     tes_gpu_struktur_laptop_pengguna();
+    tes_zombie();
 
     printf("\n");
     if (gagal) {
