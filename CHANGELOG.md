@@ -8,6 +8,49 @@ versi memakai penomoran `1.0.0-mN` selama masih tahap penyesuaian.
 > releases are summarised in English at the end of
 > [`README.en.md`](README.en.md#version-history).
 
+## [1.0.0-m36] — 2026-11-27
+
+### Memori bocor ±400 KB tiap detak (RSS naik terus sampai RAM habis)
+
+Dilaporkan pengguna: "naik terus penggunaan RAM-nya, ini kenapa ada yang
+bocor?". Bukan salah baca — diukur langsung dari `/proc/<pid>/status` pada
+biner m35:
+
+| detik | PSS | RssAnon | RssFile |
+| --- | --- | --- | --- |
+| 0 | 374 KB | 7,8 MB | 8,2 MB |
+| 60 | 35,6 MB | 19,3 MB | 8,2 MB |
+| 180 | 83,8 MB | 48,9 MB | 8,2 MB |
+
+`RssAnon` naik lurus sementara `RssFile` **tetap** → alokasi heap yang tidak
+pernah dilepas, bukan memori berkas.
+
+**Penyebab.** Cache ikon di `src/ui.c` menulis:
+
+```tcl
+set peta $::kabatask_ikon_peta      ;# Tcl MENYALIN dict
+...
+dict set peta $jalur $tag           ;# hanya mengubah salinan lokal
+```
+
+`set` pada dict di Tcl menyalin nilainya. Perubahan pada `peta` tidak pernah
+kembali ke variabel global, jadi cache **tidak pernah terisi**. Akibatnya
+setiap detak (1 detik) membuat satu `photo image` baru untuk **setiap baris
+tabel** — 82 gambar/detik. Objek Tk itu tetap terdaftar di interp, jadi bukan
+"leak" menurut LeakSanitizer, tetapi tidak pernah dipakai ulang.
+
+**Perbaikan.** `kabatask_ikon` merujuk variabel globalnya langsung
+(`dict exists $::kabatask_ikon_peta`, `dict set ::kabatask_ikon_peta`).
+
+**Hasil sesudah perbaikan** — 4 menit berjalan, PSS **datar**:
+
+| detik | 0 | 30 | 60 | 120 | 180 | 240 |
+| --- | --- | --- | --- | --- | --- | --- |
+| PSS | 516 KB | 10,5 MB | 10,5 MB | 10,5 MB | 10,5 MB | 10,5 MB |
+
+**Uji regresi** ditambahkan ke `tests/uji_ui.c`: tiga detak tambahan tidak
+boleh menambah jumlah `image names`, dan isi cache ikon harus > 0.
+
 ## [1.0.0-m35] — 2026-11-27
 
 ### Ikon aplikasi di setiap baris tabel proses

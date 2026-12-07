@@ -1083,6 +1083,30 @@ int main(void)
          * Tabel yang kosong (jarang, mis. semuanya tersaring) dilewati. */
         periksa("kolom nama memasang gambar ikon",
                 ada_baris == 0 || ada_gambar == ada_baris, catatan);
+
+        /* --- cache ikon: TIDAK BOLEH ada photo image baru tiap detak --------
+         * Kebocoran m35: "set peta $::kabatask_ikon_peta" MENYALIN dict di
+         * Tcl, jadi cache tidak pernah terisi dan tiap detak membuat satu
+         * photo image per baris (82 gambar/detak, RSS +400 KB/detik). Uji ini
+         * menangkapnya dengan dua cara: jumlah gambar harus berhenti
+         * bertambah, dan isi peta harus bertambah. */
+        {
+            int gambar_awal = angka(i, "llength [image names]");
+            int peta_awal = angka(i, "dict size $::kabatask_ikon_peta");
+            for (int k = 0; k < 3; k++) {
+                pk_ui_detak(ui);
+                Tcl_Eval(i, "update");
+            }
+            int gambar_akhir = angka(i, "llength [image names]");
+            int peta_akhir = angka(i, "dict size $::kabatask_ikon_peta");
+            snprintf(catatan, sizeof catatan,
+                     "3 detak: gambar %d -> %d, isi cache ikon %d -> %d",
+                     gambar_awal, gambar_akhir, peta_awal, peta_akhir);
+            periksa("detak tidak membuat photo image baru (cache ikon bekerja)",
+                    gambar_akhir <= gambar_awal, catatan);
+            periksa("cache ikon tersimpan di variabel global",
+                    peta_akhir > 0, catatan);
+        }
     }
 
     pk_ui_bebas(ui);

@@ -660,16 +660,22 @@ static void bangun(struct pk_ui *ui)
     }
     ps_tambah(&p, "set ::kabatask_ikon_peta [dict create];");
     ps_tambah(&p, "set ::kabatask_ikon_urut 0;");
+    /* PENTING: jangan "set peta $::kabatask_ikon_peta". Di Tcl itu MENYALIN
+     * dict; perubahan pada salinan tidak pernah kembali ke variabel global,
+     * sehingga cache tidak pernah terisi dan setiap detak membuat 82 photo
+     * image baru — RSS naik ~400 KB tiap detik tanpa henti. Selalu rujuk
+     * variabel globalnya langsung. (Ketahuan dari /proc/<pid>/status:
+     * RssAnon naik lurus sedangkan RssFile tetap.) */
     ps_tambah(&p, "proc kabatask_ikon {jalur} {"
                   "  if {$jalur eq \"\"} { return \"\" };"
-                  "  set peta $::kabatask_ikon_peta;"
-                  "  if {[dict exists $peta $jalur]} { return [dict get $peta $jalur] };"
+                  "  if {[dict exists $::kabatask_ikon_peta $jalur]} {"
+                  "    return [dict get $::kabatask_ikon_peta $jalur] };"
                   "  set tag \"ikon[incr ::kabatask_ikon_urut]\";"
                   "  if {[catch {image create photo $tag -file $jalur} galat]} {"
                   "    if {[info exists ::env(KABATASK_DEBUG)]} {"
                   "      puts stderr \"ikon gagal dimuat: $jalur ($galat)\" };"
-                  "    dict set peta $jalur \"\"; return \"\"; };"
-                  "  dict set peta $jalur $tag;"
+                  "    dict set ::kabatask_ikon_peta $jalur \"\"; return \"\"; };"
+                  "  dict set ::kabatask_ikon_peta $jalur $tag;"
                   "  return $tag;"
                   "} ;");
     ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t heading #0 -text {%s} -anchor w;", T_kol_nama[n]);
