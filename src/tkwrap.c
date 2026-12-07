@@ -75,7 +75,7 @@ const char *tk_aman(const char *teks, char *buf, int len)
  *   package require -exact Tk   8.6.12
  * (spasi di antara nama dan versi bisa lebih dari satu).
  * Mengembalikan 1 kalau ketemu. */
-static int versi_diminta(const char *berkas, const char *paket,
+int versi_diminta_berkas(const char *berkas, const char *paket,
                          char *keluar, int panjang)
 {
     FILE *f = fopen(berkas, "r");
@@ -159,7 +159,7 @@ const char *tk_cari_skrip(char yang_mana, char *versi_jalan, int panjang)
         if (access(jalur, R_OK) != 0)
             continue;
         char diminta[32] = "";
-        if (!versi_diminta(jalur, paket, diminta, sizeof diminta)) {
+        if (!versi_diminta_berkas(jalur, paket, diminta, sizeof diminta)) {
             /* Berkas ada tetapi versinya tidak terbaca: anggap cocok, karena
              * mungkin formatnya lain di masa depan. */
             if (versi_jalan && panjang > 0)

@@ -45,80 +45,23 @@ EOF
 cp "$HERE/bin/kabatask-c" "$AKAR/usr/bin/kabatask-c"
 chmod 755 "$AKAR/usr/bin/kabatask-c"
 
-# Pustaka skrip Tcl/Tk ikut dibawa.
+# Pustaka skrip Tcl/Tk TIDAK ikut dibawa.
 #
-# Kenapa perlu: biner membawa Tcl/Tk STATIS versi tertentu (mis. 8.6.16), tetapi
-# init.tcl di sistem pengguna bisa versi lain (Mint 22.3 = 8.6.14). Tcl menuntut
-# versi yang sama persis ("package require -exact Tcl 8.6.16") sehingga menolak
-# init.tcl sistem:
+# Ini keputusan hasil bug m32. Dulu paket membawa salinan skrip Tcl dari distro
+# tempat .deb DIBANGUN. Itu bekerja hanya kalau mesin pengguna kebetulan memakai
+# versi Tcl yang sama; kalau tidak, Tcl menolak dan jendela tidak pernah terbuka:
 #
-#   version conflict for package "Tcl": have 8.6.16, need exactly 8.6.14
+#   /tmp/kabatask-c-skrip-1000/tcl8.6/init.tcl:
+#   version conflict for package "Tcl": have 8.6.16, need exactly 8.6.12
 #
-# Dengan membawa pustaka skripnya sendiri ke /usr/lib/kabatask-c/, biner selalu
-# memakai pasangan yang cocok, di distro mana pun. Sengaja TIDAK ditaruh di
-# /usr/share/tcltk/ karena folder itu milik paket libtcl8.6/libTk8.6 sistem —
-# menaruh berkas di sana membuat dpkg menolak dengan
-# "trying to overwrite ... which is also in package libtcl8.6".
-# PENTING: folder yang dipilih harus VERSINYA COCOK dengan biner. Mengambil
-# folder pertama yang ada (kesalahan versi lama) menghasilkan .deb yang membawa
-# skrip 8.6.12 bersama biner 8.6.16 — panel proses menolak jalan di mesin
-# pengguna. Versi biner ditanyakan langsung ke biner itu sendiri.
-TCL_SKRIP=""
-TK_SKRIP=""
-if [ -x "$HERE/bin/kabatask-c" ]; then
-    TCL_SKRIP=$("$HERE/bin/kabatask-c" --tcl 2>/dev/null \
-        | sed -n 's|^skrip Tcl *: \([^ ]*\)/init\.tcl.*|\1|p')
-    TK_SKRIP=$("$HERE/bin/kabatask-c" --tcl 2>/dev/null \
-        | sed -n 's|^skrip Tk *: \([^ ]*\)/tk\.tcl.*|\1|p')
-fi
-# Cadangan: cari sendiri, dengan syarat versinya sama dengan yang dilink.
-if [ -z "$TCL_SKRIP" ] || [ -z "$TK_SKRIP" ]; then
-    VERSI_BINER=$("$HERE/bin/kabatask-c" --tcl 2>/dev/null \
-        | sed -n 's/^dilink *: Tcl \([0-9.]*\).*/\1/p')
-    [ -n "$VERSI_BINER" ] || VERSI_BINER="8.6.16"
-    for kandidat in /usr/share/tcltk/tcl8.6 /usr/share/tcl/tcl8.6 \
-                    /usr/share/tcl8.6 /usr/lib/tcl8.6; do
-        if [ -f "$kandidat/init.tcl" ] && [ -d "$kandidat/encoding" ] \
-           && grep -q "exact Tcl *$VERSI_BINER" "$kandidat/init.tcl"; then
-            TCL_SKRIP="$kandidat"
-            break
-        fi
-    done
-    for kandidat in /usr/share/tcltk/tk8.6 /usr/share/tcl/tk8.6 /usr/share/tk8.6; do
-        if [ -f "$kandidat/tk.tcl" ] \
-           && grep -q "exact Tk *$VERSI_BINER" "$kandidat/tk.tcl"; then
-            TK_SKRIP="$kandidat"
-            break
-        fi
-    done
-fi
-# Menyerah dengan berisik lebih baik daripada mengirim .deb yang pasti rusak.
-if [ -z "$TCL_SKRIP" ] || [ -z "$TK_SKRIP" ]; then
-    echo "GALAT: tidak ada folder skrip Tcl/Tk yang versinya cocok dengan biner." >&2
-    "$HERE/bin/kabatask-c" --tcl >&2 || true
-    echo "       .deb yang membawa skrip versi lain akan gagal di mesin pengguna." >&2
-    exit 1
-fi
-echo "skrip Tcl yang dibawa: $TCL_SKRIP"
-echo "skrip Tk yang dibawa : $TK_SKRIP"
-
-# Pustaka skrip dikemas jadi SATU berkas .tar.gz, bukan 346 berkas terpisah.
-# Alasannya: pemasang GUI (GDebi / PackageKit) menghitung dan mendaftarkan setiap
-# berkas satu per satu. Dengan 346 berkas, jendela pemasang tampak "macet" di
-# mesin tua. Dengan satu berkas, pemasangan selesai dalam hitungan detik.
-# Biner membongkarnya sendiri ke folder sementara saat dijalankan (lihat main.c).
-if [ -n "$TCL_SKRIP" ] && [ -n "$TK_SKRIP" ]; then
-    SEMENTARA=$(mktemp -d)
-    mkdir -p "$SEMENTARA/kabatask-c"
-    cp -a "$TCL_SKRIP" "$SEMENTARA/kabatask-c/tcl8.6"
-    cp -a "$TK_SKRIP" "$SEMENTARA/kabatask-c/tk8.6"
-    mkdir -p "$AKAR/usr/lib/kabatask-c"
-    tar czf "$AKAR/usr/lib/kabatask-c/skrip.tar.gz" -C "$SEMENTARA/kabatask-c" tcl8.6 tk8.6
-    rm -rf "$SEMENTARA"
-    echo "pustaka skrip: satu berkas $(stat -c%s "$AKAR/usr/lib/kabatask-c/skrip.tar.gz") bita"
-else
-    echo "PERINGATAN: pustaka skrip Tcl/Tk tidak ditemukan, biner akan memakai milik sistem" >&2
-fi
+# Paket m32 dibangun di Ubuntu 22.04 (Tcl 8.6.12) lalu dipasang di Mint 22.3
+# (Tcl 8.6.16) — persis kasus itu, dan aplikasinya tidak bisa dibuka.
+#
+# Karena biner sekarang memakai libtcl8.6/libtk8.6 DINAMIS (tercatat di
+# Depends), skrip yang benar sudah ada di mesin pengguna dan dijamin satu paket
+# dengan pustakanya. Menyalin skrip sendiri hanya menambah kemungkinan salah.
+# Biner tetap bisa memakai paket skrip bawaan kalau ada (main.c memeriksa
+# versinya lebih dulu), tetapi paket ini tidak lagi menyediakannya.
 
 cat > "$AKAR/usr/share/applications/kabatask-c.desktop" <<'EOF'
 [Desktop Entry]

@@ -13,10 +13,10 @@ Proses / Kinerja / Tentang, kartu ringkasan, tabel proses, dan grafik 60 detik.
 
 | | |
 |---|---|
-| **Versi** | `1.0.0-m32` |
+| **Versi** | `1.0.0-m33` |
 | **Lisensi** | MIT |
 | **Bahasa** | C11 (tanpa pustaka pihak ketiga) |
-| **Dependensi runtime** | `libc6`, `libfreetype6`, `libfontconfig1`, `libx11-6` — itu saja |
+| **Dependensi runtime** | `libc6`, `libtcl8.6`, `libtk8.6`, `libfreetype6`, `libfontconfig1`, `libx11-6` — semuanya sudah terpasang bawaan di Ubuntu 22.04 / Mint 21 ke atas |
 | **RSS saat UI tampil** | 12,2–12,9 MiB (tergantung mesin) |
 | **Waktu sampai UI tampil** | 35–58 ms (tergantung mesin) |
 | **Diuji pada** | Linux Mint 22.3 XFCE (ThinkPad X270), Debian 13, Ubuntu 22.04+ |
@@ -459,6 +459,7 @@ Tabel m6 → m21 ada di [CHANGELOG.md](CHANGELOG.md). Tiga yang terakhir:
 
 | Versi | Isi |
 | ----- | --- |
+| `1.0.0-m33` | **Aplikasi bisa dibuka lagi di Mint 22.3.** m32 mengirim salinan skrip Tcl dari 22.04 (8.6.12) lalu memakainya tanpa cek versi; di mesin dengan Tcl 8.6.16 Tcl menolak dan jendela tidak pernah muncul. Sekarang skrip bawaan hanya dipakai kalau versinya terbukti cocok, dan paket berhenti membawa skrip Tcl sama sekali. |
 | `1.0.0-m32` | **Langkah CI yang sudah usang dibalik.** Langkah warisan era Tk statis menolak libtk/libtcl dinamis — kebalikan dari maksud m31. Sekarang langkah itu memastikan pustaka dinamis benar-benar dipakai **dan** `kabatask-c --tcl` melaporkan "cocok". Terbukti di kontainer ubuntu:22.04 bahwa uji antarmuka lolos. |
 | `1.0.0-m31` | **Tk/Tcl dilink dinamis + angka memori tidak lagi berkedip.** Pustaka dan skrip datang dari paket yang sama, jadi versinya dijamin cocok (akar `version conflict` selama empat rilis). Biner 133 KB, `.deb` 1,25 MB, glibc 2.34. PSS hasil pembacaan penuh kini disimpan, jadi kolom memori tidak melompat PSS→RSS. |
 | `1.0.0-m30` | **Versi skrip Tcl/Tk disamakan, bukan ditebak.** `make skrip` memasang paket skrip yang sepadan lalu membuktikannya lewat `kabatask-c --tcl`; CI menjalankannya sebelum uji antarmuka. |

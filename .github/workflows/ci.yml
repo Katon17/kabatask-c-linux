@@ -142,12 +142,52 @@ jobs:
                         ./usr/sbin/kabatask-perf \
                         ./usr/share/applications/kabatask-c.desktop \
                         ./usr/share/icons/hicolor/512x512/apps/kabatask-c.png \
-                        ./usr/share/icons/hicolor/16x16/apps/kabatask-c.png \
-                        ./usr/lib/kabatask-c/skrip.tar.gz; do
+                        ./usr/share/icons/hicolor/16x16/apps/kabatask-c.png; do
             dpkg-deb -c "$deb" | grep -q " $wajib\$" || {
               echo "::error::$wajib tidak ada di dalam paket"; exit 1; }
           done
           echo "OK: semua berkas wajib ada"
+
+      - name: Paket tidak boleh memaksakan skrip Tcl versi lain
+        run: |
+          # Regresi bug m32: paket membawa salinan skrip Tcl dari distro tempat
+          # .deb dibangun (22.04 = 8.6.12) lalu MEMAKSA memakainya. Di mesin
+          # dengan pustaka Tcl lain (Mint 22.3 / 24.04 = 8.6.16) Tcl menolak:
+          #
+          #   version conflict for package "Tcl": have 8.6.16,
+          #   need exactly 8.6.12
+          #
+          # ...dan jendela tidak pernah terbuka. Yang diuji di sini: paket
+          # memakai skrip milik SISTEM (satu paket dengan pustakanya), bukan
+          # salinan bawaan yang bisa beda versi.
+          deb=$(ls paket/kabatask-c_*_amd64.deb | head -1)
+          if dpkg-deb -c "$deb" | grep -q skrip.tar.gz; then
+            echo "::error::Paket masih membawa skrip Tcl sendiri (bisa beda versi dengan mesin pengguna)"
+            exit 1
+          fi
+          echo "OK: paket tidak membawa skrip Tcl sendiri"
+          sudo dpkg -i "$deb"
+          sudo dpkg -i "$deb" >/dev/null 2>&1 || true
+          /usr/bin/kabatask-c --tcl
+          if ! /usr/bin/kabatask-c --tcl | grep -q "status        : cocok"; then
+            echo "::error::Setelah dipasang, pustaka dan skrip Tcl tidak cocok"
+            exit 1
+          fi
+          if /usr/bin/kabatask-c --tcl | grep "skrip Tcl" | grep -q "/tmp/"; then
+            echo "::error::Biner memakai skrip dari folder sementara (bawaan paket), bukan milik sistem"
+            exit 1
+          fi
+          echo "OK: biner memakai skrip Tcl milik sistem"
+          set +e
+          DISPLAY=:99 timeout 5 /usr/bin/kabatask-c
+          kode=$?
+          set -e
+          if [ $kode -eq 124 ]; then
+            echo "OK: jendela terbuka dari paket terpasang"
+          else
+            echo "::error::Biner terpasang tidak membuka jendela (kode $kode)"
+            exit 1
+          fi
 
       - name: Validasi .desktop
         run: |

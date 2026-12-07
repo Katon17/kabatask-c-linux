@@ -8,6 +8,65 @@ versi memakai penomoran `1.0.0-mN` selama masih tahap penyesuaian.
 > releases are summarised in English at the end of
 > [`README.en.md`](README.en.md#version-history).
 
+## [1.0.0-m33] — 2026-11-27
+
+### Aplikasi tidak bisa dibuka di Mint 22.3 (bug m32)
+
+Laporan pengguna: **m32 dipasang, jendela tidak pernah muncul.** Direproduksi
+persis seperti ini:
+
+```
+$ kubatask-c
+Tcl_Init gagal: Can't find a usable init.tcl
+/tmp/kabatask-c-skrip-1000/tcl8.6/init.tcl: version conflict for package "Tcl":
+have 8.6.16, need exactly 8.6.12
+```
+
+Sebabnya: paket m32 membawa salinan skrip Tcl dari **distro tempat .deb
+dibangun** (Ubuntu 22.04 → Tcl 8.6.12), lalu menyetel `KABATASK_TCL_LIB` ke
+folder itu **tanpa memeriksa versi**. Di Mint 22.3 (basis 24.04) pustakanya
+8.6.16 → Tcl menolak → aplikasi mati sebelum jendela dibuat.
+
+Kenapa uji saya lolos: biner diuji di sandbox dengan Tcl 8.6.16 **tanpa paket
+terpasang**, lalu di chroot 22.04 **dengan** paket 22.04 — keduanya kebetulan
+konsisten. Kombinasi "paket 22.04 + mesin 24.04" tidak pernah diuji.
+
+### Perbaikan
+
+1. **Skrip bawaan hanya dipakai kalau versinya TERBUKTI cocok.** `main.c`
+   membaca `package require -exact Tcl/Tk <versi>` dari folder bawaan dan
+   membandingkannya dengan `Tcl_GetVersion()`; kalau beda, folder itu
+   **dibiarkan** dan Tcl memakai bawaannya sendiri (satu paket dengan pustaka
+   dinamis → pasti cocok). `versi_diminta_berkas()` diekspor dari `tkwrap.c`.
+2. **Paket berhenti membawa skrip Tcl/Tk sama sekali.** Karena biner memakai
+   libtcl8.6/libtk8.6 dinamis, skrip yang benar sudah ada di mesin pengguna dan
+   satu paket dengan pustakanya. Menyalin skrip sendiri hanya menambah
+   kemungkinan salah. Ukuran paket ikut turun.
+
+3. **CI mendapat uji regresi** ("Paket tidak boleh memaksakan skrip Tcl versi
+   lain"): paket ditolak kalau masih membawa `skrip.tar.gz`, lalu dipasang dan
+   dibuktikan (a) `--tcl` melaporkan cocok, (b) skrip yang dipakai bukan dari
+   folder sementara (artinya milik sistem), (c) jendela benar-benar terbuka.
+
+### Bukti — kombinasi yang dulu terlewat
+
+| Kondisi | Hasil |
+| --- | --- |
+| paket LAMA m32 (skrip 8.6.12) + Tcl sistem 8.6.16 | **mati**: `version conflict` — bug yang dilaporkan |
+| paket m33 + Tcl sistem 8.6.16 (gaya Mint 22.3) | `--tcl` cocok, **jendela hidup (124)**, uji antarmuka lolos |
+| paket m33 + Tcl 8.6.12 (chroot 22.04) | `--tcl` cocok, **jendela hidup (124)** |
+| paket m33 dengan skrip bawaan versi lain | skrip bawaan **tidak dipakai**, Tcl memakai bawaannya |
+| uji regresi CI dijalankan lokal (paket terpasang) | semua 4 pemeriksaan **OK**; dengan paket m32 lama, pemeriksaan pertama **gagal** (sesuai maksud) |
+
+Uji lengkap: `make test` **100 asersi** (sandbox) / **220 asersi** (chroot
+jammy), `uji-fortify: bersih`, `asan: bersih`, uji antarmuka lolos di keduanya,
+`GLIBC_2.34`. Ukuran `.deb` turun dari 1,25 MB ke **±0,42 MB** karena skrip
+Tcl tidak lagi dikemas.
+
+Catatan: percobaan pertama uji regresi saya salah rancang — ia memaksa **skrip
+sistem** ke versi lain, dan pada kondisi itu Tcl mustahil init. Uji diperbaiki
+agar mengunci hal yang benar: paket memakai skrip milik sistem.
+
 ## [1.0.0-m32] — 2026-11-27
 
 ### CI m31 merah di langkah yang sudah usang — bukan kode yang salah

@@ -260,8 +260,38 @@ int main(int argc, char **argv)
         }
         snprintf(tcl_sementara, sizeof tcl_sementara, "%s/tcl8.6", folder);
         snprintf(tk_sementara, sizeof tk_sementara, "%s/tk8.6", folder);
-        setenv("KABATASK_TCL_LIB", tcl_sementara, 1);
-        setenv("KABATASK_TK_LIB", tk_sementara, 1);
+
+        /* PENTING: jangan langsung dipakai.
+         *
+         * Skrip di dalam .deb berasal dari distro tempat paket DIBANGUN
+         * (mis. Ubuntu 22.04 = Tcl 8.6.12), sedangkan pustaka Tcl yang
+         * dilink datang dari mesin PENGGUNA (Mint 22.3 / Ubuntu 24.04 =
+         * 8.6.16). Kalau langsung dipakai, Tcl menolak:
+         *
+         *   version conflict for package "Tcl": have 8.6.16,
+         *   need exactly 8.6.12
+         *
+         * ...dan jendela tidak pernah terbuka. Persis bug m32.
+         *
+         * Jadi folder bawaan hanya dipakai kalau versinya TERBUKTI sama
+         * dengan Tcl yang dilink; kalau tidak, dibiarkan dan Tcl memakai
+         * bawaannya sendiri (satu paket dengan pustaka → pasti cocok). */
+        int a = 0, b = 0, c = 0;
+        Tcl_GetVersion(&a, &b, &c, NULL);
+        char punya[32];
+        snprintf(punya, sizeof punya, "%d.%d.%d", a, b, c);
+
+        char berkas[300], diminta[32] = "";
+        snprintf(berkas, sizeof berkas, "%s/init.tcl", tcl_sementara);
+        if (versi_diminta_berkas(berkas, "Tcl", diminta, sizeof diminta) &&
+            strcmp(diminta, punya) == 0) {
+            setenv("KABATASK_TCL_LIB", tcl_sementara, 1);
+        }
+        snprintf(berkas, sizeof berkas, "%s/tk.tcl", tk_sementara);
+        if (versi_diminta_berkas(berkas, "Tk", diminta, sizeof diminta) &&
+            strcmp(diminta, punya) == 0) {
+            setenv("KABATASK_TK_LIB", tk_sementara, 1);
+        }
     }
 
     /* Folder pustaka skrip Tcl/Tk.

@@ -45,4 +45,11 @@ const char *tk_aman(const char *teks, char *buf, int len);
  * supaya pemanggil bisa melaporkan "punya X, butuh Y" dengan jelas. */
 const char *tk_cari_skrip(char yang_mana, char *versi_jalan, int panjang);
 
+/* Baca baris "package require -exact <paket> <versi>" dari sebuah berkas skrip
+ * dan tulis versinya ke `keluar`. Hasil 1 kalau versi terbaca, 0 kalau tidak.
+ * Dipakai main.c untuk memastikan skrip bawaan .deb cocok dengan pustaka Tcl
+ * yang dilink SEBELUM dipakai — bukan sesudah Tcl menolaknya. */
+int versi_diminta_berkas(const char *berkas, const char *paket,
+                         char *keluar, int panjang);
+
 #endif /* KABATASK_TKWRAP_H */

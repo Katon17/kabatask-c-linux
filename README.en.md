@@ -17,7 +17,7 @@ graphs.
 | **Version** | `1.0.0-m30` |
 | **License** | MIT |
 | **Language** | C11 (no third-party libraries) |
-| **Runtime dependencies** | `libc6`, `libfreetype6`, `libfontconfig1`, `libx11-6` — that's all |
+| **Runtime dependencies** | `libc6`, `libtcl8.6`, `libtk8.6`, `libfreetype6`, `libfontconfig1`, `libx11-6` — all already installed on Ubuntu 22.04 / Mint 21 and newer |
 | **RSS with the window open** | 12.2–12.9 MiB (machine dependent) |
 | **Time to window** | 35–58 ms (machine dependent) |
 | **Tested on** | Linux Mint 22.3 XFCE (ThinkPad X270), Debian 13, Ubuntu 22.04+ |
@@ -483,6 +483,7 @@ three:
 
 | Version | Summary |
 | ------- | --- |
+| `1.0.0-m33` | **The app opens again on Mint 22.3.** m32 shipped a copy of the Tcl scripts from 22.04 (8.6.12) and used it without checking the version; on a machine with Tcl 8.6.16 Tcl refused and the window never appeared. Bundled scripts are now used only when their version provably matches, and the package no longer ships Tcl scripts at all. |
 | `1.0.0-m32` | **An outdated CI step was inverted.** A leftover from the static-Tk era rejected dynamic libtk/libtcl — the opposite of what m31 wants. The step now checks the dynamic libraries really are used **and** that `--tcl` reports "cocok" (matching). Confirmed in an ubuntu:22.04 container that the UI tests pass. |
 | `1.0.0-m31` | **Tk/Tcl linked dynamically + memory figures no longer flicker.** Libraries and scripts come from the same package, so versions always match (the root of the recurring `version conflict`). Binary 133 KB, `.deb` 1.25 MB, glibc 2.34. PSS from a full read is now remembered, so the memory column no longer jumps PSS→RSS. |
 | `1.0.0-m30` | **Tcl/Tk script versions are matched, not guessed.** `make skrip` installs the matching script package and proves it via `kabatask-c --tcl`; CI runs it before the UI tests. |
