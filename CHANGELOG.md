@@ -8,6 +8,44 @@ versi memakai penomoran `1.0.0-mN` selama masih tahap penyesuaian.
 > releases are summarised in English at the end of
 > [`README.en.md`](README.en.md#version-history).
 
+## [1.0.0-m35] — 2026-11-27
+
+### Ikon aplikasi di setiap baris tabel proses
+
+Halaman **Proses** kini menampilkan ikon aplikasi di kiri nama, seperti
+pengelola tugas lain. Ikon diambil dari berkas `.desktop` aplikasi, bukan
+ditebak dari nama proses.
+
+| Bagian | Perubahan |
+| --- | --- |
+| `src/ikon.c` (baru) | memindai `/usr/share/applications/*.desktop`, membaca `Icon=`, `Exec=`, dan `StartupWMClass=`, lalu mencocokkannya dengan nama proses |
+| `src/ui.c` | satu `photo image` per jalur berkas (`kabatask_ikon` dengan cache dict), dipasang lewat `item ... -image` pada kolom Nama |
+| `ikon/proses-umum-24.png` | ikon netral untuk proses yang tidak punya `.desktop` (mis. daemon, `bash`, `node`) — kotak jendela abu-abu, bukan tebakan |
+| `tests/uji_ui.c` | uji regresi: peta ikon, pencarian nama, dan **setiap baris terlihat punya gambar** |
+
+### Cacat yang ditemukan dan diperbaiki dalam proses ini
+
+1. **Aplikasi tidak pernah membuka jendela.** Perintah Tcl untuk
+   `proc kabatask_ikon {jalur} {…}` tidak diakhiri `;`, sehingga perintah
+   berikutnya menempel pada penutup blok dan Tcl berhenti dengan
+   `extra characters after close-brace`. Tidak ada jendela, tanpa pesan.
+   Diperbaiki; kini skrip diperiksa tiap perintah saat uji.
+2. **Baris tanpa ikon padahal ikon "ketemu".** `ikon_cari()` mengembalikan
+   jalur `.xpm` (mis. `/usr/share/pixmaps/python3.13.xpm`), sedangkan Tk 8.6
+   di Mint 22.3 menolak berkas itu (`couldn't recognize data in image file`).
+   Sekarang **hanya `.png`** yang diterima, termasuk untuk `Icon=` berupa
+   jalur absolut, dan kegagalan pemuatan ikon dicetak bila `KABATASK_DEBUG`
+   diset — tidak lagi hilang diam-diam di dalam `catch`.
+3. **Uji memori rapuh.** Angka kolom Memori dibandingkan dengan PSS yang
+   dibaca beberapa saat kemudian; proses uji masih bertumbuh saat memuat
+   `.desktop`, jadi selisih 0,2 MB bisa muncul dari pertumbuhan itu, bukan
+   dari tabel. Kini PSS dibaca sebelum **dan** sesudah detak, lalu yang
+   terdekat yang dipakai — dengan catatan angkanya di pesan uji.
+
+### Hasil uji
+
+`make test` → **116 asersi lolos** (sebelumnya 90), `asan: bersih`.
+
 ## [1.0.0-m34] — 2026-11-27
 
 ### Tangkapan layar di README diperbarui

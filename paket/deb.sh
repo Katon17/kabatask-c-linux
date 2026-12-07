@@ -93,6 +93,18 @@ for ukuran in 16 22 24 32 48 64 128 256 512; do
     fi
 done
 
+# Ikon NETRAL untuk baris proses yang tidak punya .desktop (daemon, bash,
+# node, ...). Dipasang di dua tempat karena ui.c mencari di keduanya: hicolor
+# lebih dulu, lalu folder data paket. Tanpa berkas ini baris tanpa .desktop
+# akan tampil tanpa gambar sama sekali.
+if [ -f "$HERE/ikon/proses-umum-24.png" ]; then
+    mkdir -p "$AKAR/usr/share/icons/hicolor/24x24/apps" \
+             "$AKAR/usr/share/kabatask-c"
+    cp "$HERE/ikon/proses-umum-24.png" \
+       "$AKAR/usr/share/icons/hicolor/24x24/apps/kabatask-proses.png"
+    cp "$HERE/ikon/proses-umum-24.png" "$AKAR/usr/share/kabatask-c/proses-umum.png"
+fi
+
 # Ikon utama untuk paket (dipakai sebagian alat, mis. AppStream/GDebi)
 if [ -f "$HERE/ikon/kabatask-256.png" ]; then
     mkdir -p "$AKAR/usr/share/pixmaps"

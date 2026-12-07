@@ -17,6 +17,7 @@
  * membuang sisipan sebelumnya — tabel jadi kosong.
  */
 #include "ui.h"
+#include "ikon.h"
 
 #include "model.h"
 #include "tkwrap.h"
@@ -345,7 +346,8 @@ static void ps_jalan(Tcl_Interp *interp, struct penyusun *p)
             char galat[512];
             if (tk_jalan(interp, m, galat, sizeof galat) != 0 &&
                 getenv("KABATASK_DEBUG"))
-                fprintf(stderr, "galat UI (dilewati): %s\n", galat);
+                fprintf(stderr, "galat UI (dilewati): %s\n  perintah: %.300s\n",
+                        galat, m);
         }
         *akhir = simpan;
 
@@ -464,8 +466,8 @@ static void bangun(struct pk_ui *ui)
                 pakai = calon[k];
         if (pakai) {
             char aman[300];
-            tk_aman(pakai, aman, sizeof aman);
-            ps_tambah(&p, "catch {image create photo ::ikon_app -file {%s}};", aman);
+            tk_kutip(pakai, aman, sizeof aman);
+            ps_tambah(&p, "catch {image create photo ::ikon_app -file %s};", aman);
             /* -default: berlaku juga untuk toplevel lain (dialog), sehingga
              * taskbar/Alt-Tab selalu memakai ikon ini, bukan ikon bawaan Tk. */
             ps_tambah(&p, "catch {wm iconphoto . -default ::ikon_app};");
@@ -632,6 +634,44 @@ static void bangun(struct pk_ui *ui)
      * dengan "bad window path name" dan membatalkan sisa skrip. */
     ps_tambah(&p, "bind .batang.isi.tumpuk.proses.bingkai.t <<TreeviewSelect>> "
                   "{kabatask_pilihan};");
+    /* Kolom #0 (nama) memakai gambar: satu gambar per baris, dipasang lewat
+     * ttk::treeview "item ... -image". Gambarnya dibaca dari berkas .desktop
+     * aplikasi (lihat ikon.c); kalau tidak ketemu, dipakai ikon KabaTask-C
+     * sendiri — pilihan yang selalu tersedia dan tidak menyesatkan.
+     *
+     * tag_ikon menyimpan indeks tag per jalur gambar: Tk butuh SATU photo
+     * image per baris dengan ukuran yang sama, jadi tiap jalur dipetakan ke
+     * tag yang dibuat sekali saja. */
+    /* Ikon netral untuk proses tanpa .desktop. Dicari sekali; kalau tidak ada
+     * (mis. dijalankan langsung dari folder sumber), baris tetap tanpa gambar
+     * dan tidak ada yang menyesatkan. */
+    {
+        static const char *calon_umum[] = {
+            "/usr/share/icons/hicolor/24x24/apps/kabatask-proses.png",
+            "/usr/share/kabatask-c/proses-umum.png",
+            "ikon/proses-umum-24.png",
+            "../ikon/proses-umum-24.png",
+            NULL};
+        for (int k = 0; calon_umum[k]; k++)
+            if (access(calon_umum[k], R_OK) == 0) {
+                ikon_set_umum(calon_umum[k]);
+                break;
+            }
+    }
+    ps_tambah(&p, "set ::kabatask_ikon_peta [dict create];");
+    ps_tambah(&p, "set ::kabatask_ikon_urut 0;");
+    ps_tambah(&p, "proc kabatask_ikon {jalur} {"
+                  "  if {$jalur eq \"\"} { return \"\" };"
+                  "  set peta $::kabatask_ikon_peta;"
+                  "  if {[dict exists $peta $jalur]} { return [dict get $peta $jalur] };"
+                  "  set tag \"ikon[incr ::kabatask_ikon_urut]\";"
+                  "  if {[catch {image create photo $tag -file $jalur} galat]} {"
+                  "    if {[info exists ::env(KABATASK_DEBUG)]} {"
+                  "      puts stderr \"ikon gagal dimuat: $jalur ($galat)\" };"
+                  "    dict set peta $jalur \"\"; return \"\"; };"
+                  "  dict set peta $jalur $tag;"
+                  "  return $tag;"
+                  "} ;");
     ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t heading #0 -text {%s} -anchor w;", T_kol_nama[n]);
     ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t heading pid -text {};");
     ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t heading user -text {};");
@@ -871,6 +911,10 @@ static void bangun(struct pk_ui *ui)
     ps_tambah(&p, "set ::tampil_sistem 1; set ::bhs 0; set ::cari {};");
 
 
+    if (getenv("KABATASK_CETAK_SKRIP") && p.isi) {
+        FILE *f = fopen("/tmp/skrip-ui.tcl", "w");
+        if (f) { fputs(p.isi, f); fclose(f); }
+    }
     tk_wajib(i, p.isi);
     free(p.isi);
 
@@ -1853,10 +1897,17 @@ static void gambar(struct pk_ui *ui)
             tk_aman(pr->user, user_aman, sizeof user_aman);
             char teks_baris[PK_NAME_MAX * 2 + 24];
             snprintf(teks_baris, sizeof teks_baris, "%s (%d)", nama_aman, (int)pr->pid);
+            /* ikon aplikasi: dari .desktop proses ini; kalau tidak ada,
+             * ikon KabaTask-C (selalu ada, tidak menyesatkan). */
+            const char *jalur_ikon = ikon_cari(pr->name);
+            if (!jalur_ikon)
+                jalur_ikon = ikon_umum();     /* netral, bukan tebakan */
+            char ikon_aman[600];
+            tk_aman(jalur_ikon ? jalur_ikon : "", ikon_aman, sizeof ikon_aman);
             ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t insert {} %d "
-                          "-id {%s} -text {%s} "
+                          "-id {%s} -text {%s} -image [kabatask_ikon {%s}] "
                           "-values [list 0 {%s} {%s} %.1f %.1fM %ld];",
-                      baris, id_baris, teks_baris, user_aman,
+                      baris, id_baris, teks_baris, ikon_aman, user_aman,
                       nama_status(pr->state, a->bahasa),
                       gr->cpu, gr->mem / 1048576.0,
                       thread_grup > 0 ? thread_grup : (long)pr->threads);
@@ -1868,11 +1919,16 @@ static void gambar(struct pk_ui *ui)
             snprintf(teks_baris, sizeof teks_baris,
                      a->bahasa ? "%s (%d processes)" : "%s (%d proses)",
                      nama_aman, gr->jumlah);
+            const char *jalur_ikon = ikon_cari(gr->nama);
+            if (!jalur_ikon)
+                jalur_ikon = ikon_umum();     /* netral, bukan tebakan */
+            char ikon_aman[600];
+            tk_aman(jalur_ikon ? jalur_ikon : "", ikon_aman, sizeof ikon_aman);
             ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t insert {} %d "
-                          "-id {%s} -text {%s} "
+                          "-id {%s} -text {%s} -image [kabatask_ikon {%s}] "
                           "-values [list 0 {%s} {%s} %.1f %.1fM %ld];",
-                      baris, id_baris, teks_baris, user_grup, status_grup,
-                      gr->cpu, gr->mem / 1048576.0, thread_grup);
+                      baris, id_baris, teks_baris, ikon_aman, user_grup,
+                      status_grup, gr->cpu, gr->mem / 1048576.0, thread_grup);
 
         }
         baris++;

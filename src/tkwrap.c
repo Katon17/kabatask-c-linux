@@ -63,6 +63,34 @@ const char *tk_aman(const char *teks, char *buf, int len)
     return buf;
 }
 
+/* tk_kutip — bungkus teks dengan kurung kurawal Tcl yang AMAN.
+ *
+ * tk_aman hanya membuang karakter berbahaya; fungsi ini yang membungkus, dan
+ * membungkusnya dengan benar: kurung kurawal penutup di akhir teks akan
+ * bergabung dengan penutup dari pembungkus sehingga Tcl mengeluh
+ * "extra characters after close-brace". Karena tk_aman sudah mengganti kurung
+ * kurawal dengan "_", kasus itu tidak terjadi — tetapi tetap diperiksa di sini
+ * supaya tidak bergantung pada perilaku fungsi lain. */
+const char *tk_kutip(const char *teks, char *buf, int len)
+{
+    if (!buf || len < 3)
+        return buf;
+    int j = 0;
+    buf[j++] = '{';
+    for (int i = 0; teks && teks[i] && j < len - 3; i++) {
+        char c = teks[i];
+        if (c == '\n')
+            buf[j++] = c;
+        else if ((unsigned char)c < 0x20 || c == '{' || c == '}' || c == '\\')
+            buf[j++] = '_';
+        else
+            buf[j++] = c;
+    }
+    buf[j++] = '}';
+    buf[j] = '\0';
+    return buf;
+}
+
 /* -------------------------------------------------------------------------
  * Memilih folder pustaka skrip Tcl/Tk yang versinya cocok
  * ---------------------------------------------------------------------- */

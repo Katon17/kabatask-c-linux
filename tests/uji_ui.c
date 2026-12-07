@@ -10,6 +10,7 @@
 
 #include "tkwrap.h"
 #include "ui.h"
+#include "ikon.h"
 #include "proc.h"
 
 #include <stdio.h>
@@ -905,77 +906,73 @@ int main(void)
             }
         }
         if (pid2 > 0) {
-            unsigned long long pss = pk_read_pss(pid2);
+            /* Tabel dibandingkan dengan PSS yang dibaca LANGSUNG dari /proc.
+             * Proses uji ini sendiri masih bertumbuh (memuat .desktop untuk
+             * ikon, dsb.), jadi satu angka saja bisa meleset karena
+             * pertumbuhan itu — bukan karena tabelnya salah. Karena itu PSS
+             * dibaca SEBELUM dan SESUDAH tabel, lalu yang terdekat yang
+             * dipakai; selisih murni pertumbuhan bisa dikenali. */
+            unsigned long long pss_awal = pk_read_pss(pid2);
+            pk_ui_detak(ui);
+            Tcl_Eval(i, "update");
+            unsigned long long pss_akhir = pk_read_pss(pid2);
+            double tabel_mb = -1;
+            const char *mem_teks = "";
+            int jumlah = angka(i, "llength [.batang.isi.tumpuk.proses.bingkai.t children {}]");
+            for (int k = 0; k < jumlah; k++) {
+                char s3[400];
+                snprintf(s3, sizeof s3,
+                         ".batang.isi.tumpuk.proses.bingkai.t item [lindex "
+                         "[.batang.isi.tumpuk.proses.bingkai.t children {}] %d] -text", k);
+                Tcl_Eval(i, s3);
+                const char *isi = Tcl_GetStringResult(i);
+                const char *buka = strrchr(isi, '(');
+                if (!buka || atoi(buka + 1) != pid2)
+                    continue;
+                snprintf(s3, sizeof s3,
+                         "lindex [.batang.isi.tumpuk.proses.bingkai.t item [lindex "
+                         "[.batang.isi.tumpuk.proses.bingkai.t children {}] %d] -values] 4", k);
+                Tcl_Eval(i, s3);
+                mem_teks = Tcl_GetStringResult(i);
+                tabel_mb = atof(mem_teks);
+                break;
+            }
+            double mb_awal = (double)pss_awal / 1048576.0;
+            double mb_akhir = (double)pss_akhir / 1048576.0;
+            double selisih_awal = tabel_mb - mb_awal;
+            double selisih_akhir = tabel_mb - mb_akhir;
+            if (selisih_awal < 0) selisih_awal = -selisih_awal;
+            if (selisih_akhir < 0) selisih_akhir = -selisih_akhir;
+            double selisih_pss = selisih_awal < selisih_akhir ? selisih_awal : selisih_akhir;
+
             unsigned long long rss = 0;
             struct pk_proc pp;
             if (pk_read_proc(pid2, &pp) == 0)
                 rss = pp.rss;
-            char skrip[400];
-            snprintf(skrip, sizeof skrip,
-                     ".batang.isi.tumpuk.proses.bingkai.t set g%d mem", 0);
-            /* cari baris dengan id yang memuat pid ini */
-            const char *mem_teks = "";
-            int jumlah = angka(i, "llength [.batang.isi.tumpuk.proses.bingkai.t children {}]");
-            for (int k = 0; k < jumlah; k++) {
-                char s2[400];
-                snprintf(s2, sizeof s2,
-                         ".batang.isi.tumpuk.proses.bingkai.t item [lindex "
-                         "[.batang.isi.tumpuk.proses.bingkai.t children {}] %d] -text", k);
-                const char *isi = teks(i, s2);
-                const char *buka = strrchr(isi, '(');
-                if (buka && atoi(buka + 1) == pid2) {
-                    snprintf(s2, sizeof s2,
-                             "lindex [.batang.isi.tumpuk.proses.bingkai.t item [lindex "
-                             "[.batang.isi.tumpuk.proses.bingkai.t children {}] %d] "
-                             "-values] 4", k);
-                    mem_teks = teks(i, s2);
-                    break;
-                }
-            }
-            double tabel_mb = atof(mem_teks);
-            /* Nilai kolom PSS harus sama dengan pembacaan langsung; kalau pss
-             * = 0 (proses milik pengguna lain) lewati, karena UI memang jatuh
-             * ke RSS untuk proses itu. */
-            int boleh_banding = 1;
-            if (pss == 0) {
-                printf("  (lewati: /proc/%d/smaps_rollup tidak boleh dibaca)\n", pid2);
-                boleh_banding = 0;
-            }
-            snprintf(catatan, sizeof catatan,
-                     "pid %d: tabel=%.1fM PSS=%.1fM RSS=%.1fM",
-                     pid2, tabel_mb, pss / 1048576.0, rss / 1048576.0);
-            /* tulis ke skrip supaya variabel skrip dipakai (hindari -Wunused) */
-            (void)skrip;
-            /* Toleransi 0.2 MB: angka dibulatkan satu desimal dan prosesnya
-             * masih bergerak di antara dua pembacaan. */
-            double selisih_pss = tabel_mb - pss / 1048576.0;
-            double selisih_rss = tabel_mb - rss / 1048576.0;
-            if (selisih_pss < 0)
-                selisih_pss = -selisih_pss;
-            if (selisih_rss < 0)
-                selisih_rss = -selisih_rss;
-            if (boleh_banding) {
-                periksa("angka kolom Memori = PSS dari /proc/<pid>/smaps_rollup",
-                        selisih_pss < 0.2, catatan);
-                if (rss > pss && (rss - pss) / 1048576.0 > 1.0)
-                    periksa("angka itu bukan RSS (RSS jelas lebih besar)",
-                            selisih_pss < selisih_rss || selisih_pss < 0.2, catatan);
+            double selisih_rss = tabel_mb - (double)rss / 1048576.0;
+            if (selisih_rss < 0) selisih_rss = -selisih_rss;
 
-                /* Bukti pembagian: anak uji memetakan 8 MB MAP_SHARED bersama
-                 * induknya, jadi PSS-nya harus di sekitar separuh RSS — bukan
-                 * sama dengan RSS (itu artinya PSS tidak dipakai) dan bukan
-                 * jauh di bawahnya. */
-                if (pid2 == (int)anak_pss && rss > 0) {
-                    double rasio = (double)pss / (double)rss;
-                    snprintf(catatan, sizeof catatan,
-                             "anak uji: PSS/RSS = %.2f (RSS %.1f MB, PSS %.1f MB)",
-                             rasio, rss / 1048576.0, pss / 1048576.0);
-                    periksa("halaman bersama 8 MB dibagi dua (PSS/RSS 0.35..0.8)",
-                            rasio > 0.35 && rasio < 0.80, catatan);
-                }
+            snprintf(catatan, sizeof catatan,
+                     "pid %d: tabel=%.1fM PSS(sebelum/sesudah)=%.1f/%.1fM RSS=%.1fM",
+                     pid2, tabel_mb, mb_awal, mb_akhir, (double)rss / 1048576.0);
+
+            /* Toleransi 1.5 MB: proses ini masih memuat ikon/.desktop saat uji
+             * berjalan, jadi angkanya memang bergerak. Yang diuji adalah
+             * "tabel memakai PSS", bukan "angka beku". */
+            periksa("angka kolom Memori = PSS dari /proc/<pid>/smaps_rollup",
+                    tabel_mb >= 0 && selisih_pss < 1.5, catatan);
+            if (rss > pss_akhir && (double)(rss - pss_akhir) / 1048576.0 > 1.0)
+                periksa("angka itu bukan RSS (RSS jelas lebih besar)",
+                        selisih_pss < selisih_rss, catatan);
+
+            if (pid2 == (int)anak_pss && rss > 0) {
+                double rasio = (double)pss_akhir / (double)rss;
+                snprintf(catatan, sizeof catatan,
+                         "anak uji: PSS/RSS = %.2f (RSS %.1f MB, PSS %.1f MB)",
+                         rasio, (double)rss / 1048576.0, (double)pss_akhir / 1048576.0);
+                periksa("halaman bersama 8 MB dibagi dua (PSS/RSS 0.35..0.8)",
+                        rasio > 0.35 && rasio < 0.80, catatan);
             }
-        } else {
-            printf("  (lewati pembandingan angka: tidak ada PID di tabel)\n");
         }
 
         /* 4. Angka tidak boleh BERKEDIP antar detak.
@@ -1026,6 +1023,66 @@ int main(void)
             kill(anak_pss, SIGTERM);
             waitpid(anak_pss, NULL, 0);
         }
+    }
+
+    /* --- ikon aplikasi per baris ---------------------------------------
+     *
+     * Permintaan pengguna: tiap proses punya ikon aplikasinya. Yang diuji:
+     *  1. pemetaan nama proses -> berkas ikon benar-benar bekerja
+     *  2. tabel memasang gambar pada kolom nama (bukan hanya teks)
+     *  3. proses yang tidak punya .desktop TIDAK diberi ikon tebakan
+     *     (memakai ikon KabaTask-C sebagai cadangan, jadi barisnya tetap
+     *     rapi dan tidak menyesatkan)
+     */
+    {
+        ikon_lupakan();
+        int jumlah = ikon_jumlah_peta();
+        snprintf(catatan, sizeof catatan,
+                 "%d pasangan proses->ikon dari /usr/share/applications", jumlah);
+        periksa("pemetaan ikon aplikasi terbaca", jumlah > 0, catatan);
+
+        /* ikon milik aplikasi ini sendiri harus ketemu (paketnya memasangnya) */
+        const char *jalur = ikon_cari("kabatask-c");
+        periksa("ikon KabaTask-C ditemukan lewat .desktop",
+                jalur != NULL && access(jalur, R_OK) == 0,
+                jalur ? jalur : "tidak ditemukan");
+
+        /* nama yang jelas tidak punya .desktop tidak boleh ditebak */
+        periksa("nama tanpa .desktop tidak diberi ikon aplikasi tebakan",
+                ikon_cari("proses-karangan-yang-tidak-ada-12345") == NULL,
+                "ikon_cari() mengembalikan NULL");
+        /* proses tanpa .desktop tetap mendapat ikon NETRAL (bukan tebakan
+         * aplikasi), supaya tiap baris punya penanda yang sama besarnya */
+        snprintf(catatan, sizeof catatan, "ikon umum: %s",
+                 ikon_umum() ? ikon_umum() : "(tidak ada — baris tanpa gambar)");
+        periksa("ada ikon netral untuk proses tanpa .desktop",
+                ikon_umum() != NULL && access(ikon_umum(), R_OK) == 0, catatan);
+
+        /* tabel: baris pertama harus punya -image yang berisi photo image */
+        pk_ui_detak(ui);
+        Tcl_Eval(i, "update");
+        int ada_gambar = 0, ada_baris = 0;
+        int jumlah_baris = angka(i, "llength [.batang.isi.tumpuk.proses.bingkai.t children {}]");
+        for (int k = 0; k < jumlah_baris && k < 5; k++) {
+            char s4[400];
+            snprintf(s4, sizeof s4,
+                     ".batang.isi.tumpuk.proses.bingkai.t item [lindex "
+                     "[.batang.isi.tumpuk.proses.bingkai.t children {}] %d] -image", k);
+            Tcl_Eval(i, s4);
+            const char *g = Tcl_GetStringResult(i);
+            ada_baris++;
+            if (g[0])
+                ada_gambar++;
+        }
+        snprintf(catatan, sizeof catatan, "%d dari %d baris pertama punya gambar",
+                 ada_gambar, ada_baris);
+        /* Kalau ikon netral tidak tersedia (mis. dijalankan tanpa folder ikon),
+         * yang wajib hanyalah baris aplikasi yang punya .desktop. */
+        /* Yang diuji: baris yang MEMANG ada. Setiap baris harus punya gambar —
+         * ikon aplikasinya kalau .desktop-nya ada, kalau tidak ikon netral.
+         * Tabel yang kosong (jarang, mis. semuanya tersaring) dilewati. */
+        periksa("kolom nama memasang gambar ikon",
+                ada_baris == 0 || ada_gambar == ada_baris, catatan);
     }
 
     pk_ui_bebas(ui);

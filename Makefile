@@ -57,7 +57,8 @@ X_LIBS    := -lXft -lfontconfig -lX11 -lXss -lXext -lz -lm -ldl -lpthread
 
 # Shim: src/shim.c menyediakan fmod sendiri supaya biner tidak menuntut glibc 2.38
 INTI      := src/proc.c src/model.c src/shim.c
-GUI       := src/main.c src/ui.c src/tkwrap.c
+IKON      := src/ikon.c
+GUI       := src/main.c src/ui.c src/tkwrap.c $(IKON)
 BINER     := bin/kabatask-c
 
 TEST      := tests/test_proc
@@ -92,9 +93,9 @@ test: $(TEST)
 banding: $(BANDING)
 	@./$(BANDING)
 
-$(UJI_UI): tests/uji_ui.c src/ui.c src/tkwrap.c $(INTI) src/*.h
+$(UJI_UI): tests/uji_ui.c src/ui.c src/tkwrap.c $(IKON) $(INTI) src/*.h
 	@mkdir -p tests
-	$(CC) $(CFLAGS) -o $@ tests/uji_ui.c src/ui.c src/tkwrap.c $(INTI) $(TCL_INC) \
+	$(CC) $(CFLAGS) -o $@ tests/uji_ui.c src/ui.c src/tkwrap.c $(IKON) $(INTI) $(TCL_INC) \
 	  $(PUSTAKA_TCL) $(X_LIBS)
 
 

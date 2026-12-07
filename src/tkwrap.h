@@ -23,6 +23,10 @@ char *tk_susun(const char *potongan[], int jumlah);
 /* Lolos-kan teks supaya aman dipakai di dalam {} Tcl. */
 const char *tk_aman(const char *teks, char *buf, int len);
 
+/* Seperti tk_aman, tetapi hasilnya sudah DIBUNGKUS kurung kurawal Tcl,
+ * sehingga pemanggil tidak perlu menambahkan {} di format string. */
+const char *tk_kutip(const char *teks, char *buf, int len);
+
 /* Cari folder pustaka skrip Tcl/Tk yang COCOK dengan versi yang dilink statis.
  *
  * Kenapa perlu: biner ini membawa Tcl/Tk sendiri (dilink statis), tetapi skrip
