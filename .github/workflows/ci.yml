@@ -84,8 +84,14 @@ jobs:
           # biner membawa pustaka satu versi, skrip sistem versi lain.
           # Sekarang dinamis — yang wajib dibuktikan bukan "tidak ada", tetapi
           # "ada dan cocok".
+          # Pola "ldd | grep -q" JUSTRU gagal di sini: grep -q berhenti pada
+          # kecocokan pertama, ldd mati karena SIGPIPE, dan dengan pipefail
+          # (default shell workflow ini) langkahnya berhenti dengan
+          # "Biner tidak memakai libtcl8.6 dinamis" padahal ldd mencetaknya.
+          # Jadi keluaran ldd disimpan SEKALI, lalu diperiksa tanpa pipeline.
+          ldd bin/kabatask-c > /tmp/ldd.txt
           for p in libtk8.6 libtcl8.6; do
-            if ! ldd bin/kabatask-c | grep -q "$p"; then
+            if ! grep -qF "$p" /tmp/ldd.txt; then
               echo "::error::Biner tidak memakai $p dinamis"; exit 1
             fi
           done

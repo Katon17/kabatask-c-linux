@@ -8,6 +8,70 @@ versi memakai penomoran `1.0.0-mN` selama masih tahap penyesuaian.
 > releases are summarised in English at the end of
 > [`README.en.md`](README.en.md#version-history).
 
+## [1.0.0-m41] — 2026-11-27
+
+### Beberapa label tidak ikut berganti bahasa
+
+Dilaporkan dengan tangkapan layar: setelah menekan **EN**, tombol di sebelah
+"Show system processes" tetap bertuliskan **"Akhiri tugas"**, dan kartu Disk
+serta Network tetap memakai satuan **"MB/dtk"** dan **"kB/dtk"**.
+
+Sebabnya dua, keduanya jenis yang sama: teks ditulis **harfiah** di skrip Tcl
+sehingga tidak ada yang memperbaruinya.
+
+| Tempat | Dulu | Sekarang |
+| --- | --- | --- |
+| Tombol akhiri | tidak pernah didaftarkan di `cmd_bahasa` | `T_akhiri[n]` diperbarui saat bahasa berganti |
+| Satuan laju (6 tempat) | `"MB/dtk"`, `"kB/dtk"` harfiah | `T_satuan[2] = {"dtk", "s"}` |
+
+Enam tempat itu: kartu atas Disk/Network, kartu halaman Kinerja Disk/Network,
+teks puncak saat belum ada lalu lintas, dan tiga baris statistik kanan
+(kecepatan, puncak).
+
+### Uji yang menangkapnya
+
+`tests/uji_ui.c` sekarang memeriksa **label satu per satu**, bukan hanya judul
+kolom: tombol akhiri, kartu Disk/Network, dan kartu Kinerja Disk/Network harus
+memuat `"End task"`, `"MB/s"`, `"kB/s"` saat bahasa Inggris dipilih. Uji ini
+gagal 5 kali sebelum perbaikan — jadi bukan asersi yang dilonggarkan.
+
+Selain itu seluruh teks widget (3 halaman × 2 bahasa, 390 nilai) dibandingkan
+otomatis: tidak ada kata Indonesia yang tersisa di mode Inggris, dan tidak ada
+kata Inggris di mode Indonesia.
+
+### Dua bug lain yang ikut ketemu saat menguji ulang seperti GitHub
+
+Karena harness lama hilang, aku menulis `alat/ci-lokal.py`: alat yang
+**membaca `ci.yml`** dan menjalankan tiap langkah sebagai proses `bash`
+tersendiri di dalam kontainer yang sama — bukan salinan tangan yang bisa
+menyimpang. Menjalankannya langsung menemukan dua bug asli:
+
+1. **Langkah 8 (`ldd | grep -q`) — SIGPIPE, pola yang sama seperti m40.**
+   `grep -q` berhenti pada kecocokan pertama `libtk8.6`, `ldd` mati karena
+   SIGPIPE, dan dengan `pipefail` langkahnya berhenti dengan
+   "Biner tidak memakai libtcl8.6 dinamis" padahal `ldd` mencetaknya.
+   Sekarang keluaran `ldd` disimpan sekali ke `/tmp/ldd.txt` lalu diperiksa
+   dengan `grep -qF`.
+2. **Uji PID membandingkan hal yang salah.** Model sengaja menamai proses
+   KabaTask-C sendiri "KabaTask-C" (kategori `PK_KAT_SENDIRI`), tidak
+   mengambil `/proc/<pid>/comm`. Uji lalu membandingkan `comm` dengan teks
+   baris — di mesin tempat biner uji bernama `uji_ui` hasilnya selalu
+   `uji_ui vs [KabaTask-C]`. Uji lokal dulu lolos hanya karena baris pertama
+   bukan proses sendiri. Sekarang untuk baris itu yang diperiksa: PID-nya
+   memang `getpid()` dan namanya memang "KabaTask-C".
+
+### Bukti
+
+| Uji | Hasil |
+| --- | --- |
+| `alat/ci-lokal.py` (16 langkah, kontainer ubuntu:22.04, `bash -eo pipefail` per langkah) | **semua lolos** |
+| `make test` | 102 asersi lolos |
+| `tests/uji_ui` | semua lolos (termasuk 5 asersi bahasa baru) |
+| `make asan` | bersih |
+| `-Wall -Wextra -Werror` | bersih |
+
+Tangkapan layar sebelum/sesudah: `docs/bahasa-m41.png`.
+
 ## [1.0.0-m40] — 2026-11-27
 
 ### Pemeriksaan isi `.deb` di CI tidak pernah benar-benar bekerja

@@ -389,10 +389,23 @@ int main(void)
             }
             fclose(f);
         }
-        snprintf(catatan, sizeof catatan, "/proc/%d/comm = %s vs [%s]", pid,
-                 comm[0] ? comm : "(tidak ada)", nama_baris);
-        periksa("PID itu ada di /proc dan namanya cocok",
-                comm[0] != '\0' && strcmp(comm, nama_baris) == 0, catatan);
+        /* Baris untuk proses INI sendiri sengaja dinamai "KabaTask-C" oleh
+         * model (PK_KAT_SENDIRI), BUKAN diambil dari /proc/<pid>/comm. Jadi
+         * membandingkan comm dengan teks baris itu salah: di mesin tempat
+         * biner bernama uji_ui hasilnya selalu "uji_ui vs [KabaTask-C]".
+         * Uji lokal lama lolos hanya karena berjalan di dalam kontainer
+         * dengan empat proses sehingga baris pertama bukan proses sendiri
+         * (bug tersembunyi sejak m39). Untuk baris itu yang diperiksa:
+         * PID-nya memang getpid(), dan nama yang ditampilkan memang
+         * "KabaTask-C". */
+        int diri_sendiri = (pid == (int)getpid());
+        snprintf(catatan, sizeof catatan, "/proc/%d/comm = %s vs [%s]%s", pid,
+                 comm[0] ? comm : "(tidak ada)", nama_baris,
+                 diri_sendiri ? " (proses ini sendiri, nama dari model)" : "");
+        int cocok = comm[0] != '\0' &&
+                    (diri_sendiri ? strncmp(nama_baris, "KabaTask-C", 10) == 0
+                                  : strcmp(comm, nama_baris) == 0);
+        periksa("PID itu ada di /proc dan namanya cocok", cocok, catatan);
     }
 
     const char *user = teks(i, ".batang.isi.tumpuk.proses.bingkai.t set [lindex [.batang.isi.tumpuk.proses.bingkai.t children {}] 0] user");
@@ -473,6 +486,36 @@ int main(void)
     snprintf(catatan, sizeof catatan, "%s / %s", judul_en, judul_id);
     periksa("judul kolom ikut bahasa",
             strcmp(judul_en, "User") == 0 && strcmp(judul_id, "Pengguna") == 0, catatan);
+
+    /* Semua label yang terlihat harus ikut bahasa — bukan hanya judul kolom.
+     *
+     * Keluhan pengguna (m41): setelah menekan EN, tombol "Akhiri tugas" dan
+     * satuan "kB/dtk" tetap berbahasa Indonesia. Sebabnya cmd_bahasa hanya
+     * memperbarui sebagian widget; label yang ditulis harfiah di skrip Tcl
+     * tidak pernah disentuh lagi. Uji ini memeriksa tiap label satu per satu,
+     * jadi label baru yang lupa didaftarkan langsung ketahuan. */
+    {
+        static const char *uji_label[][2] = {
+            /* widget Tcl, teks yang benar saat bahasa Inggris */
+            {".batang.isi.tumpuk.proses.cari.akhir", "End task"},
+            {".batang.isi.tumpuk.proses.kartu.disk.a", "MB/s"},
+            {".batang.isi.tumpuk.proses.kartu.net.a",  "kB/s"},
+            {".batang.isi.tumpuk.kinerja.badan.kiri.disk.a", "MB/s"},
+            {".batang.isi.tumpuk.kinerja.badan.kiri.net.a",  "kB/s"},
+        };
+        /* Wajib: blok di atas baru saja mengembalikan bahasa ke Indonesia. */
+        Tcl_Eval(i, "kabatask_setbhs 1");
+        int n_uji = (int)(sizeof uji_label / sizeof uji_label[0]);
+        for (int k = 0; k < n_uji; k++) {
+            char perintah[256];
+            snprintf(perintah, sizeof perintah, "%s cget -text", uji_label[k][0]);
+            const char *nilai = teks(i, perintah);
+            snprintf(catatan, sizeof catatan, "%s = \"%s\" (harus memuat \"%s\")",
+                     uji_label[k][0], nilai, uji_label[k][1]);
+            periksa("label ikut bahasa Inggris", strstr(nilai, uji_label[k][1]) != NULL, catatan);
+        }
+    }
+    Tcl_Eval(i, "kabatask_setbhs 0");
 
     /* Jeda */
     int sebelum = angka(i, "llength [.batang.isi.tumpuk.proses.bingkai.t children {}]");

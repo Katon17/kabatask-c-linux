@@ -126,6 +126,10 @@ static const char *T_kol_cpu[2]    = {"CPU", "CPU"};
 /* Kolom memori memakai PSS. Judulnya diberi keterangan supaya tidak ada
  * yang menyangka ini RSS seperti di ps/top. */
 static const char *T_kol_mem[2]    = {"Memori (PSS)", "Memory (PSS)"};
+/* Satuan laju. Bahasa Indonesia memakai "dtk" (detik), bahasa Inggris "s".
+ * Dulu satuan ini ditulis harfiah "MB/dtk" di enam tempat, sehingga setelah
+ * menekan EN angka di kartu dan grafik tetap berbahasa Indonesia. */
+static const char *T_satuan[2] = {"dtk", "s"};
 static const char *T_saring_mem[2] = {
     "Memori (PSS) — memori bersama sudah dibagi ke tiap proses",
     "Memory (PSS) — shared memory already split across processes"};
@@ -991,8 +995,10 @@ static void gambar_kartu(struct pk_ui *ui)
     ps_tambah(&p, ".batang.isi.tumpuk.proses.kartu.cpu.a configure -text {%.0f%%};", a->cpu_sistem);
     ps_tambah(&p, ".batang.isi.tumpuk.proses.kartu.mem.a configure -text {%.1f GB (%.0f%%)};",
               mem_gb, mem_pct);
-    ps_tambah(&p, ".batang.isi.tumpuk.proses.kartu.disk.a configure -text {%.2f MB/dtk};", a->disk_mb_s);
-    ps_tambah(&p, ".batang.isi.tumpuk.proses.kartu.net.a configure -text {%.1f kB/dtk};", a->net_kb_s);
+    ps_tambah(&p, ".batang.isi.tumpuk.proses.kartu.disk.a configure -text {%.2f MB/%s};",
+              a->disk_mb_s, T_satuan[a->bahasa]);
+    ps_tambah(&p, ".batang.isi.tumpuk.proses.kartu.net.a configure -text {%.1f kB/%s};",
+              a->net_kb_s, T_satuan[a->bahasa]);
 
     /* bilah status */
     ps_tambah(&p, ".status.kiri configure -text [format {%s} %d %d %.0f %.0f];",
@@ -1135,13 +1141,14 @@ static void gambar_percikan(struct pk_ui *ui, const char *kanvas,
     ps_jalan(ui->interp, &p);
 }
 
-/* Skala "manusiawi" untuk grafik Disk/Jaringan (MB/dtk, kB/dtk). */
-static void skala_teks(double nilai, int jenis, char *keluar, size_t n)
+/* Skala "manusiawi" untuk grafik Disk/Jaringan (MB/dtk, kB/dtk).
+ * `bahasa` menentukan satuannya: "dtk" (Indonesia) atau "s" (Inggris). */
+static void skala_teks(double nilai, int jenis, int bahasa, char *keluar, size_t n)
 {
     if (jenis == 2)
-        snprintf(keluar, n, "%.2f MB/dtk", nilai);
+        snprintf(keluar, n, "%.2f MB/%s", nilai, T_satuan[bahasa]);
     else
-        snprintf(keluar, n, "%.1f kB/dtk", nilai);
+        snprintf(keluar, n, "%.1f kB/%s", nilai, T_satuan[bahasa]);
 }
 
 /* Riwayat 60 slot untuk jenis yang sedang dilihat. */
@@ -1254,10 +1261,10 @@ static void gambar_kinerja(struct pk_ui *ui)
     }
     ps_tambah(&p, "%s.kiri.cpu.a configure -text {%.0f%%};", dasar, a->cpu_sistem);
     ps_tambah(&p, "%s.kiri.mem.a configure -text {%.0f%%};", dasar, mem_pct);
-    ps_tambah(&p, "%s.kiri.disk.a configure -text {%.2f MB/dtk};", dasar,
-              a->disk_mb_s);
-    ps_tambah(&p, "%s.kiri.net.a configure -text {%.1f kB/dtk};", dasar,
-              a->net_kb_s);
+    ps_tambah(&p, "%s.kiri.disk.a configure -text {%.2f MB/%s};", dasar,
+              a->disk_mb_s, T_satuan[n]);
+    ps_tambah(&p, "%s.kiri.net.a configure -text {%.1f kB/%s};", dasar,
+              a->net_kb_s, T_satuan[n]);
     {
         /* kartu GPU: tampilkan pemakaian kalau driver membukanya */
         if (!ui->gpuinfo.ada) {
@@ -1330,7 +1337,7 @@ static void gambar_kinerja(struct pk_ui *ui)
             if (r[j] > puncak)
                 puncak = r[j];
         char teks[40];
-        skala_teks(puncak, jenis, teks, sizeof teks);
+        skala_teks(puncak, jenis, n, teks, sizeof teks);
         ps_tambah(&p, "%s.kanan.kotak.puncak configure -text {%s};", dasar, teks);
     }
 
@@ -1504,10 +1511,10 @@ static void gambar_kinerja(struct pk_ui *ui)
                 nilai_grafik[k] = r[k] * 100.0 / skala;
             char teks_puncak[40];
             if (puncak <= 0.0)
-                snprintf(teks_puncak, sizeof teks_puncak, "%s",
-                         jenis == 2 ? "0 MB/dtk" : "0 kB/dtk");
+                snprintf(teks_puncak, sizeof teks_puncak, "%.1f %s/%s", 0.0,
+                         jenis == 2 ? "MB" : "kB", T_satuan[n]);
             else
-                skala_teks(puncak, jenis, teks_puncak, sizeof teks_puncak);
+                skala_teks(puncak, jenis, n, teks_puncak, sizeof teks_puncak);
             ps_tambah(&p, "%s.kanan.kotak.puncak configure -text {%s};", dasar,
                       teks_puncak);
             gambar_grafik(ui, kanvas, nilai_grafik, salin, aksen, isi);
@@ -1551,9 +1558,9 @@ static void gambar_kinerja(struct pk_ui *ui)
         if (puncak < 1.0)
             puncak = 0.0;               /* belum ada lalu lintas: jangan mengarang */
         char nilai[8][80];
-        snprintf(nilai[0], sizeof nilai[0], "%.2f %s/dtk", laju, unit);
-        snprintf(nilai[1], sizeof nilai[1], "%.2f %s/dtk", laju / 2.0, unit);
-        snprintf(nilai[2], sizeof nilai[2], "%.2f %s/dtk", laju / 2.0, unit);
+        snprintf(nilai[0], sizeof nilai[0], "%.2f %s/%s", laju, unit, T_satuan[n]);
+        snprintf(nilai[1], sizeof nilai[1], "%.2f %s/%s", laju / 2.0, unit, T_satuan[n]);
+        snprintf(nilai[2], sizeof nilai[2], "%.2f %s/%s", laju / 2.0, unit, T_satuan[n]);
         if (jenis == 2) {
             /* Waktu aktif = persen waktu disk sibuk pada detak ini
              * (dihitung model dari selisih io_ticks /proc/diskstats). */
@@ -1561,7 +1568,7 @@ static void gambar_kinerja(struct pk_ui *ui)
         }
         snprintf(nilai[3], sizeof nilai[3], "%d%%",
                  puncak > 0.0 && laju > 0.0 ? (int)(laju / puncak * 100.0) : 0);
-        snprintf(nilai[4], sizeof nilai[4], "%.2f %s/dtk", puncak, unit);
+        snprintf(nilai[4], sizeof nilai[4], "%.2f %s/%s", puncak, unit, T_satuan[n]);
         snprintf(nilai[5], sizeof nilai[5], "%s",
                  jenis == 2 ? (n ? "built-in" : "bawaan")
                             : (n ? "auto" : "otomatis"));
@@ -2434,6 +2441,9 @@ static int cmd_bahasa(ClientData cd, Tcl_Interp *i, int argc, const char *argv[]
     ps_tambah(&p, ".atas.jeda configure -text {%s};",
               ui->jeda ? T_lanjut[n] : T_jeda[n]);
     ps_tambah(&p, ".batang.isi.tumpuk.proses.cari.c configure -text {%s};", T_sistem[n]);
+    /* Tombol ini dulu tidak pernah diperbarui: setelah menekan EN ia tetap
+     * bertuliskan "Akhiri tugas" di sebelah "Show system processes". */
+    ps_tambah(&p, ".batang.isi.tumpuk.proses.cari.akhir configure -text {%s};", T_akhiri[n]);
     ps_tambah(&p, "set ::teks_petunjuk {%s}; kabatask_petunjuk;", T_cari[n]);
     ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t heading #0 -text {%s}; .batang.isi.tumpuk.proses.bingkai.t heading pid -text {%s};", T_kol_nama[n], T_kol_pid[n]);
     ps_tambah(&p, ".batang.isi.tumpuk.proses.bingkai.t heading user -text {%s}; .batang.isi.tumpuk.proses.bingkai.t heading status -text {%s};",
