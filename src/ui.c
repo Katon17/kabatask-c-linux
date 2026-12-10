@@ -1479,7 +1479,10 @@ static void gambar_kinerja(struct pk_ui *ui)
         else
             ps_tambah(&p, "%s.uptime.v configure -text {%s};", dasar_stat,
                       T_tak_ada_sensor[n]);
-        if (ui->suhu_cpu.kipas_rpm > 0)
+        if (ui->suhu_cpu.kipas_rpm > 0 && ui->suhu_cpu.sensor_kipas[0])
+            ps_tambah(&p, "%s.cache.v configure -text {%d RPM (%s)};", dasar_stat,
+                      ui->suhu_cpu.kipas_rpm, ui->suhu_cpu.sensor_kipas);
+        else if (ui->suhu_cpu.kipas_rpm > 0)
             ps_tambah(&p, "%s.cache.v configure -text {%d RPM};", dasar_stat,
                       ui->suhu_cpu.kipas_rpm);
         else

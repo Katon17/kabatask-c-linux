@@ -150,6 +150,42 @@ Aturannya:
 Suhu paket dipilih dari label, bukan dari nilai tertinggi: uji memakai
 `Package id 0 = 49 °C` dan `Core 0 = 55 °C`, dan yang benar diambil **49**.
 
+### Kipas selalu "—" karena dicari di sensor yang salah
+
+Laporan lanjutan: **kipas CPU** tetap `—` setelah m42.
+
+Sebabnya nyata: kipas hanya dibaca dari `fan1_input` di **sensor yang sama
+dengan suhu CPU**. Padahal `coretemp` dan `k10temp` tidak pernah membuka
+`fan*_input` — kipas di laptop dibaca oleh driver **embedded controller**
+yang terpisah:
+
+| Driver | Perangkat |
+| --- | --- |
+| `thinkpad` | ThinkPad (`fan1_input`, `fan2_input`) |
+| `dell_smm` | Dell |
+| `asus`, `acerhdf`, `hp` | Asus, Acer, HP |
+| `applesmc` | MacBook |
+| `nct6775`, `it87`, `f71882fg` | kipas desktop |
+
+Sekarang seluruh `/sys/class/hwmon` disisir untuk `fan*_input` pertama yang
+wajar, dengan urutan: driver EC lebih dulu, lalu sensor motherboard, lalu
+apa pun. Nama driver asalnya ikut ditampilkan: `2900 RPM (thinkpad)`.
+
+Kipas **0 RPM tidak ditampilkan sebagai angka** — itu bisa berarti kipas mati,
+tetapi bisa juga sensor melaporkan nol karena mode pasif. Menampilkannya akan
+membuat orang mengira ada kerusakan.
+
+### Kenapa suhu & kipas GPU terintegrasi tetap "—"
+
+Ini bukan kekurangan yang bisa ditambal:
+
+- **Suhu GPU**: hwmon `i915` hanya dibuka untuk kartu **diskret** (DG1/DG2/Arc,
+  kernel 6.12+). GPU terintegrasi tidak punya hwmon sama sekali, sehingga
+  kolom Suhu memakai suhu **paket CPU** dan menandainya `(paket CPU)`.
+- **Kipas GPU**: tidak ada `fan*_input` untuk iGPU di `/sys/class/hwmon`.
+  Kipas laptop pendingin CPU dan GPU sekaligus dan dibaca driver EC sebagai
+  satu angka — jadi angka kipas itu **kipas perangkat**, bukan kipas GPU.
+
 ### Belum
 
 - **Suhu per proses tidak ada di Linux** — sensor hwmon bersifat per-perangkat.

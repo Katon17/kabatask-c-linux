@@ -1322,6 +1322,98 @@ static int sensor_cpu_peringkat(const char *nama)
     return -1;
 }
 
+/* --- kipas -------------------------------------------------------------
+ *
+ * Kipas TIDAK boleh dicari di sensor yang sama dengan suhu. Di laptop,
+ * coretemp/k10temp hanya membuka temp*_input — tidak pernah fan1_input.
+ * Kipas dibaca oleh driver embedded controller yang terpisah:
+ *
+ *   thinkpad   fan1_input, fan2_input   (ThinkPad)
+ *   dell_smm   fan1_input, fan2_input   (Dell)
+ *   asus       fan1_input               (Asus, butuh modul asus-nb-wmi)
+ *   acerhdf    fan1_input
+ *   applesmc   fan1_input               (MacBook)
+ *   nct6775, it87, f71882fg             (kipas desktop)
+ *   hp, compal_laptop, ...
+ *
+ * Versi m42 pertama hanya membaca fan1_input dari sensor SUHU, sehingga kipas
+ * selalu "—" di mesin yang sensornya tidak menyatu. Sekarang seluruh
+ * /sys/class/hwmon disisir dan fan*_input pertama yang wajar dipakai.
+ *
+ * `dari` diisi nama sensor asalnya supaya antarmuka bisa menyebutkannya —
+ * "2400 RPM (thinkpad)" lebih jujur daripada angka telanjang.
+ */
+static int cari_kipas(char *dari, size_t n_dari)
+{
+    char akar[400];
+    snprintf(akar, sizeof akar, "%s/class/hwmon", akar_sys());
+    DIR *d = opendir(akar);
+    if (!d)
+        return -1;
+
+    int rpm_terbaik = -1;
+    int peringkat_terbaik = 99;
+
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        if (strncmp(e->d_name, "hwmon", 5) != 0)
+            continue;
+
+        /* Peringkat berdasarkan driver: EC laptop didahulukan, lalu sensor
+         * motherboard, lalu apa pun yang membuka fan*_input. */
+        char jalur_nama[520];
+        snprintf(jalur_nama, sizeof jalur_nama, "%s/%.40s/name", akar, e->d_name);
+        FILE *f = fopen(jalur_nama, "r");
+        char nama[40] = "";
+        if (f) {
+            if (!fgets(nama, sizeof nama, f))
+                nama[0] = '\0';
+            fclose(f);
+        }
+        size_t pn = strlen(nama);
+        while (pn > 0 && (nama[pn - 1] == '\n' || nama[pn - 1] == ' '))
+            nama[--pn] = '\0';
+
+        static const char *const ec[] = {"thinkpad", "dell_smm", "asus",
+                                         "acerhdf", "applesmc", "hp"};
+        static const char *const mb[] = {"nct6775", "nct6776", "nct6779",
+                                         "it87", "f71882fg", "w83627ehf"};
+        int peringkat = 2;
+        for (unsigned k = 0; k < sizeof ec / sizeof ec[0]; k++)
+            if (strcmp(nama, ec[k]) == 0)
+                peringkat = 0;
+        for (unsigned k = 0; k < sizeof mb / sizeof mb[0]; k++)
+            if (strcmp(nama, mb[k]) == 0)
+                peringkat = 1;
+
+        for (int ch = 1; ch <= 8; ch++) {
+            char jalur[560];
+            snprintf(jalur, sizeof jalur, "%s/%.40s/fan%d_input", akar, e->d_name, ch);
+            long r;
+            if (baca_angka(jalur, &r) != 0)
+                continue;
+            /* 0 RPM berarti kipas berhenti — itu informasi nyata, bukan
+             * "tidak terbaca". Nilai di atas 100000 mustahil untuk kipas. */
+            if (r < 0 || r > 100000)
+                continue;
+            if (r == 0)
+                continue;               /* fan berhenti = tidak ada putaran */
+            if (peringkat < peringkat_terbaik) {
+                peringkat_terbaik = peringkat;
+                rpm_terbaik = (int)r;
+                if (dari && n_dari)
+                    /* %.39s, bukan %s: e->d_name bisa 256 bita, dan dengan
+                     * _FORTIFY_SOURCE (bawaan Ubuntu) pemotongan itu menjadi
+                     * -Wformat-truncation yang berubah jadi galat di -Werror.
+                     * Ketahuan oleh langkah "Build dengan fortify" di CI. */
+                    snprintf(dari, n_dari, "%.39s", nama[0] ? nama : e->d_name);
+            }
+        }
+    }
+    closedir(d);
+    return rpm_terbaik;
+}
+
 /* Cari suhu CPU sungguhan. Mengembalikan 1 kalau dapat.
  *
  * Untuk coretemp/k10temp dipakai suhu TERTINGGI di antara semua temp*_input
@@ -1333,6 +1425,7 @@ int pk_baca_suhu_cpu(struct pk_suhu_cpu *out)
     out->cpu_c = -1;
     out->kipas_rpm = -1;
     out->sensor[0] = '\0';
+    out->sensor_kipas[0] = '\0';
 
     char akar[400];
     snprintf(akar, sizeof akar, "%s/class/hwmon", akar_sys());
@@ -1422,6 +1515,13 @@ int pk_baca_suhu_cpu(struct pk_suhu_cpu *out)
         out->kipas_rpm = kipas_cadangan;
         snprintf(out->sensor, sizeof out->sensor, "%s", sensor_cadangan);
     }
+
+    /* Kipas dicari TERPISAH dari sensor suhu: driver EC (thinkpad, dell_smm,
+     * asus, ...) tidak pernah menjadi sumber suhu CPU, dan coretemp tidak
+     * pernah membuka fan*_input. Tanpa langkah ini kipas selalu "—". */
+    if (out->kipas_rpm <= 0)
+        out->kipas_rpm = cari_kipas(out->sensor_kipas, sizeof out->sensor_kipas);
+
     return out->cpu_c >= 0;
 }
 

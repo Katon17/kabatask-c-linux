@@ -98,8 +98,9 @@ void pk_gpu_suhu_pinjam(struct pk_gpuinfo *out);
  * motherboard di banyak laptop, bukan sensor inti CPU. */
 struct pk_suhu_cpu {
     int cpu_c;          /* -1 = tidak terbaca / tidak ada sensor */
-    int kipas_rpm;      /* -1 = tidak ada fan1_input */
+    int kipas_rpm;      /* -1 = tidak ada fan*_input di hwmon mana pun */
     char sensor[40];    /* "coretemp", "k10temp", "acpitz", ... */
+    char sensor_kipas[40]; /* "thinkpad", "dell_smm", ... — asal angka kipas */
 };
 
 int pk_baca_suhu_cpu(struct pk_suhu_cpu *out);

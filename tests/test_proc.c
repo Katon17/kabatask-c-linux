@@ -794,6 +794,52 @@ static void tulis_nilai_pohon(const char *akar, const char *relatif, const char 
  * pohon untuk semua kasus, sehingga sensor dari kasus sebelumnya masih ada dan
  * hasilnya salah — kegagalannya ada di uji, bukan di kode.
  */
+/* Kipas dicari TERPISAH dari sensor suhu (m42b).
+ *
+ * Kasus ThinkPad/Dell: coretemp hanya punya temp, kipas ada di driver EC
+ * bernama thinkpad/dell_smm. Versi pertama hanya membaca fan1_input dari
+ * sensor suhu, sehingga kipas selalu "—" di mesin seperti ini.
+ */
+static void tes_kipas_hwmon_lain(void)
+{
+    char akar[] = "/tmp/kabatask-fan-XXXXXX";
+    if (!mkdtemp(akar))
+        return;
+    setenv("KABATASK_SYS", akar, 1);
+
+    /* coretemp: suhu saja, tanpa fan1_input (persis kenyataannya) */
+    tulis_nilai_pohon(akar, "class/hwmon/hwmon0/name", "coretemp\n");
+    tulis_nilai_pohon(akar, "class/hwmon/hwmon0/temp1_input", "47000\n");
+    /* thinkpad: kipas di driver EC */
+    tulis_nilai_pohon(akar, "class/hwmon/hwmon1/name", "thinkpad\n");
+    tulis_nilai_pohon(akar, "class/hwmon/hwmon1/fan1_input", "2900\n");
+
+    struct pk_suhu_cpu s;
+    int dapat = pk_baca_suhu_cpu(&s);
+    PERIKSA(dapat && s.cpu_c == 47, "suhu tetap dari coretemp: %d C", s.cpu_c);
+    PERIKSA(s.kipas_rpm == 2900, "kipas ditemukan di driver EC terpisah: %d RPM",
+            s.kipas_rpm);
+    PERIKSA(strcmp(s.sensor_kipas, "thinkpad") == 0, "asal kipas disebut: %s",
+            s.sensor_kipas);
+
+    /* Kipas 0 RPM = berhenti, bukan "tidak terbaca" — tetapi tidak ditampilkan
+     * sebagai angka, supaya tidak dikira kipas mati padahal sensornya saja
+     * yang melaporkan 0. */
+    char akar2[] = "/tmp/kabatask-fan-XXXXXX";
+    if (mkdtemp(akar2)) {
+        setenv("KABATASK_SYS", akar2, 1);
+        tulis_nilai_pohon(akar2, "class/hwmon/hwmon0/name", "coretemp\n");
+        tulis_nilai_pohon(akar2, "class/hwmon/hwmon0/temp1_input", "45000\n");
+        tulis_nilai_pohon(akar2, "class/hwmon/hwmon0/fan1_input", "0\n");
+        struct pk_suhu_cpu s2;
+        pk_baca_suhu_cpu(&s2);
+        PERIKSA(s2.kipas_rpm <= 0, "kipas 0 RPM tidak dilaporkan sebagai angka");
+        pembersih(akar2);
+    }
+    unsetenv("KABATASK_SYS");
+    pembersih(akar);
+}
+
 /* iGPU Intel tanpa hwmon: suhu dipinjam dari paket CPU, DENGAN tanda. */
 static void tes_suhu_gpu_pinjam(void)
 {
@@ -967,6 +1013,7 @@ int main(void)
     tes_zombie();
     tes_suhu_cpu();
     tes_suhu_gpu_pinjam();
+    tes_kipas_hwmon_lain();
 
     printf("\n");
     if (gagal) {
