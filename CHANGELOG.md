@@ -115,11 +115,13 @@ adalah ujinya, bukan kodenya; sekarang tiap kasus memakai pohon baru.
 
 | Uji | Hasil |
 | --- | --- |
-| `make test` | 109 asersi lolos (8 baru) |
+| `make test` | 109 asersi lolos (saat m42) |
 | `tests/uji_ui` | semua lolos |
 | `make asan` | bersih |
 | `-Wall -Wextra -Werror` | bersih |
 | Tampilan nyata | `CPU temperature 52 °C (coretemp)`, `CPU fan 2400 RPM` |
+
+## [1.0.0-m43] — 2026-11-27
 
 ### Suhu GPU terintegrasi Intel: dipinjam dari paket CPU, dengan label
 
@@ -150,6 +152,19 @@ Aturannya:
 Suhu paket dipilih dari label, bukan dari nilai tertinggi: uji memakai
 `Package id 0 = 49 °C` dan `Core 0 = 55 °C`, dan yang benar diambil **49**.
 
+### Kenapa suhu & kipas GPU terintegrasi tetap "—"
+
+Ini bukan kekurangan yang bisa ditambal:
+
+- **Suhu GPU**: hwmon `i915` hanya dibuka untuk kartu **diskret** (DG1/DG2/Arc,
+  kernel 6.12+). GPU terintegrasi tidak punya hwmon sama sekali, sehingga
+  kolom Suhu memakai suhu **paket CPU** dan menandainya `(paket CPU)`.
+- **Kipas GPU**: tidak ada `fan*_input` untuk iGPU di `/sys/class/hwmon`.
+  Kipas laptop pendingin CPU dan GPU sekaligus dan dibaca driver EC sebagai
+  satu angka — jadi angka kipas itu **kipas perangkat**, bukan kipas GPU.
+
+## [1.0.0-m44] — 2026-11-27
+
 ### Kipas selalu "—" karena dicari di sensor yang salah
 
 Laporan lanjutan: **kipas CPU** tetap `—` setelah m42.
@@ -174,17 +189,6 @@ apa pun. Nama driver asalnya ikut ditampilkan: `2900 RPM (thinkpad)`.
 Kipas **0 RPM tidak ditampilkan sebagai angka** — itu bisa berarti kipas mati,
 tetapi bisa juga sensor melaporkan nol karena mode pasif. Menampilkannya akan
 membuat orang mengira ada kerusakan.
-
-### Kenapa suhu & kipas GPU terintegrasi tetap "—"
-
-Ini bukan kekurangan yang bisa ditambal:
-
-- **Suhu GPU**: hwmon `i915` hanya dibuka untuk kartu **diskret** (DG1/DG2/Arc,
-  kernel 6.12+). GPU terintegrasi tidak punya hwmon sama sekali, sehingga
-  kolom Suhu memakai suhu **paket CPU** dan menandainya `(paket CPU)`.
-- **Kipas GPU**: tidak ada `fan*_input` untuk iGPU di `/sys/class/hwmon`.
-  Kipas laptop pendingin CPU dan GPU sekaligus dan dibaca driver EC sebagai
-  satu angka — jadi angka kipas itu **kipas perangkat**, bukan kipas GPU.
 
 ### Diverifikasi terhadap sysfs ThinkPad X270 yang sebenarnya
 
@@ -212,11 +216,21 @@ kipas EC, jadi 25% PWM bukan berarti 25% putaran maksimum.
 Kipas GPU tetap `—` dan itu sudah benar — X270 hanya membuka satu `fan1_input`
 untuk seluruh perangkat.
 
+### Bukti (akhir m44)
+
+| Uji | Hasil |
+| --- | --- |
+| `make test` | 118 asersi lolos (15 baru sejak m42) |
+| `tests/uji_ui` | semua lolos |
+| `make asan` | bersih |
+| `-Wall -Wextra -Werror -D_FORTIFY_SOURCE=2` | bersih |
+| `alat/ci-lokal.py` (16 langkah) | **semua lolos** |
+
 ### Belum
 
 - **Suhu per proses tidak ada di Linux** — sensor hwmon bersifat per-perangkat.
 - **GPU per proses** (`/proc/<pid>/fdinfo` → `drm-engine-*`) belum dikerjakan;
-  disiapkan untuk m43 karena perlu kolom tabel baru.
+  perlu kolom tabel baru, direncanakan untuk m45.
 
 ## [1.0.0-m40] — 2026-11-27
 
