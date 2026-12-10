@@ -186,6 +186,32 @@ Ini bukan kekurangan yang bisa ditambal:
   Kipas laptop pendingin CPU dan GPU sekaligus dan dibaca driver EC sebagai
   satu angka — jadi angka kipas itu **kipas perangkat**, bukan kipas GPU.
 
+### Diverifikasi terhadap sysfs ThinkPad X270 yang sebenarnya
+
+Pengguna mengirim isi `/sys/class/hwmon` mesinnya (ThinkPad X270). Isinya:
+
+```
+acpitz, pch_skylake, thinkpad (fan1_input, pwm1, pwm1_enable), coretemp, iwlwifi_1
+```
+
+Dengan pohon sysfs tiruan yang **persis** struktur itu, hasilnya:
+
+| Halaman | Kolom | Nilai |
+| --- | --- | --- |
+| Kinerja › CPU | Suhu CPU | `47 °C (coretemp)` |
+| Kinerja › CPU | Kipas CPU | `2800 RPM (thinkpad) · PWM 25%` |
+| Kinerja › GPU | Suhu | `45 °C (paket CPU)` |
+
+`thinkpad` TIDAK membuka `pwm1_input` — hanya `pwm1`. Sekarang keduanya
+dicoba. Nilainya **hanya dibaca**: menulis `pwm1` di ThinkPad bisa melepas
+kendali EC dan membuat kipas berputar tetap.
+
+Persentase itu disebut **PWM**, bukan kecepatan: arti PWM bergantung kurva
+kipas EC, jadi 25% PWM bukan berarti 25% putaran maksimum.
+
+Kipas GPU tetap `—` dan itu sudah benar — X270 hanya membuka satu `fan1_input`
+untuk seluruh perangkat.
+
 ### Belum
 
 - **Suhu per proses tidak ada di Linux** — sensor hwmon bersifat per-perangkat.

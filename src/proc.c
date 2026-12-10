@@ -1343,7 +1343,7 @@ static int sensor_cpu_peringkat(const char *nama)
  * `dari` diisi nama sensor asalnya supaya antarmuka bisa menyebutkannya —
  * "2400 RPM (thinkpad)" lebih jujur daripada angka telanjang.
  */
-static int cari_kipas(char *dari, size_t n_dari)
+static int cari_kipas(char *dari, size_t n_dari, int *persen)
 {
     char akar[400];
     snprintf(akar, sizeof akar, "%s/class/hwmon", akar_sys());
@@ -1353,6 +1353,8 @@ static int cari_kipas(char *dari, size_t n_dari)
 
     int rpm_terbaik = -1;
     int peringkat_terbaik = 99;
+    if (persen)
+        *persen = -1;
 
     struct dirent *e;
     while ((e = readdir(d)) != NULL) {
@@ -1401,6 +1403,35 @@ static int cari_kipas(char *dari, size_t n_dari)
             if (peringkat < peringkat_terbaik) {
                 peringkat_terbaik = peringkat;
                 rpm_terbaik = (int)r;
+                /* pwm*_input = nilai PWM mentah (0..255). Persentase ini
+                 * BUKAN persentase kecepatan maksimum: arti PWM bergantung
+                 * pada kurva kipas yang disimpan EC. Karena itu nanti
+                 * ditampilkan sebagai "PWM 25%", bukan "Kipas 25%".
+                 * HANYA DIBACA — menulis pwm di ThinkPad bisa melepas
+                 * kontrol EC dan membuat kipas berputar tetap.
+                 *
+                 * Catatan: kalau pwm1_enable = 0 (kontrol EC), nilai pwm
+                 * bisa tidak mencerminkan apa pun; karena itu UI menyebut
+                 * "PWM", bukan "kecepatan". */
+                if (persen) {
+                    /* Dua nama yang dipakai driver: pwm*_input (nilai PWM
+                     * sebenarnya, read-only) dan pwm* (nilai kontrol).
+                     * ThinkPad hanya membuka pwm1 dan pwm1_enable — jadi
+                     * keduanya dicoba, _input lebih dulu.
+                     * HANYA DIBACA: menulis pwm1 di ThinkPad bisa melepas
+                     * kendali EC dan membuat kipas berputar tetap. */
+                    for (int pc = 1; pc <= 8 && *persen < 0; pc++) {
+                        static const char *const akhiran[] = {"_input", ""};
+                        for (int a2 = 0; a2 < 2 && *persen < 0; a2++) {
+                            char jp[560];
+                            snprintf(jp, sizeof jp, "%s/%.40s/pwm%d%s", akar,
+                                     e->d_name, pc, akhiran[a2]);
+                            long pv;
+                            if (baca_angka(jp, &pv) == 0 && pv >= 0 && pv <= 255)
+                                *persen = (int)((pv * 100 + 127) / 255);
+                        }
+                    }
+                }
                 if (dari && n_dari)
                     /* %.39s, bukan %s: e->d_name bisa 256 bita, dan dengan
                      * _FORTIFY_SOURCE (bawaan Ubuntu) pemotongan itu menjadi
@@ -1426,6 +1457,7 @@ int pk_baca_suhu_cpu(struct pk_suhu_cpu *out)
     out->kipas_rpm = -1;
     out->sensor[0] = '\0';
     out->sensor_kipas[0] = '\0';
+    out->kipas_pct = -1;
 
     char akar[400];
     snprintf(akar, sizeof akar, "%s/class/hwmon", akar_sys());
@@ -1520,7 +1552,8 @@ int pk_baca_suhu_cpu(struct pk_suhu_cpu *out)
      * asus, ...) tidak pernah menjadi sumber suhu CPU, dan coretemp tidak
      * pernah membuka fan*_input. Tanpa langkah ini kipas selalu "—". */
     if (out->kipas_rpm <= 0)
-        out->kipas_rpm = cari_kipas(out->sensor_kipas, sizeof out->sensor_kipas);
+        out->kipas_rpm = cari_kipas(out->sensor_kipas, sizeof out->sensor_kipas,
+                                    &out->kipas_pct);
 
     return out->cpu_c >= 0;
 }

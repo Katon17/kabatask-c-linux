@@ -819,6 +819,12 @@ static void tes_kipas_hwmon_lain(void)
     PERIKSA(dapat && s.cpu_c == 47, "suhu tetap dari coretemp: %d C", s.cpu_c);
     PERIKSA(s.kipas_rpm == 2900, "kipas ditemukan di driver EC terpisah: %d RPM",
             s.kipas_rpm);
+    /* pwm1 (tanpa _input) juga dibaca: itu bentuk yang dibuka ThinkPad.
+     * Nilainya HANYA dibaca; menulis pwm di ThinkPad bisa melepas kendali EC. */
+    tulis_nilai_pohon(akar, "class/hwmon/hwmon1/pwm1", "64\n");
+    struct pk_suhu_cpu s3;
+    pk_baca_suhu_cpu(&s3);
+    PERIKSA(s3.kipas_pct == 25, "PWM 64/255 terbaca sebagai 25%%: %d", s3.kipas_pct);
     PERIKSA(strcmp(s.sensor_kipas, "thinkpad") == 0, "asal kipas disebut: %s",
             s.sensor_kipas);
 

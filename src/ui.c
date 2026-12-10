@@ -1485,6 +1485,16 @@ static void gambar_kinerja(struct pk_ui *ui)
         else if (ui->suhu_cpu.kipas_rpm > 0)
             ps_tambah(&p, "%s.cache.v configure -text {%d RPM};", dasar_stat,
                       ui->suhu_cpu.kipas_rpm);
+        /* PWM = nilai mentah 0..255 dari driver EC, ditampilkan sebagai
+         * persentase tetapi DISEBUT "PWM", bukan "kecepatan": arti PWM
+         * bergantung kurva kipas EC, jadi 25% PWM bukan 25% putaran. */
+        if (ui->suhu_cpu.kipas_rpm <= 0 && ui->suhu_cpu.kipas_pct < 0)
+            ps_tambah(&p, "%s.cache.v configure -text {—};", dasar_stat);
+        if (ui->suhu_cpu.kipas_rpm > 0 && ui->suhu_cpu.kipas_pct >= 0)
+            ps_tambah(&p, "%s.cache.v configure -text {%d RPM (%s) · PWM %d%%};",
+                      dasar_stat, ui->suhu_cpu.kipas_rpm,
+                      ui->suhu_cpu.sensor_kipas[0] ? ui->suhu_cpu.sensor_kipas : "-",
+                      ui->suhu_cpu.kipas_pct);
         else
             ps_tambah(&p, "%s.cache.v configure -text {—};", dasar_stat);
     } else if (jenis == 1) {

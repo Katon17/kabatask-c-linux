@@ -101,6 +101,7 @@ struct pk_suhu_cpu {
     int kipas_rpm;      /* -1 = tidak ada fan*_input di hwmon mana pun */
     char sensor[40];    /* "coretemp", "k10temp", "acpitz", ... */
     char sensor_kipas[40]; /* "thinkpad", "dell_smm", ... — asal angka kipas */
+    int kipas_pct;         /* -1 = pwm*_input tidak ada; 0..100 dari pwm (read-only) */
 };
 
 int pk_baca_suhu_cpu(struct pk_suhu_cpu *out);
