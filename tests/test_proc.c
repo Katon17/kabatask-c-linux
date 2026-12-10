@@ -777,6 +777,14 @@ static void pembersih(const char *akar)
         fprintf(stderr, "pembersihan gagal: %s\n", akar);
 }
 
+/* Tulis berkas di dalam pohon tiruan (folder dibuat bila perlu). */
+static void tulis_nilai_pohon(const char *akar, const char *relatif, const char *isi)
+{
+    char jalur[700];
+    snprintf(jalur, sizeof jalur, "%s/%s", akar, relatif);
+    tulis_nilai(jalur, isi);
+}
+
 /* Bangun pohon hwmon tiruan, lalu periksa hasil pk_baca_suhu_cpu().
  *
  * Uji ini perlu karena mesin pengembang dan runner CI sama-sama tidak punya
@@ -786,6 +794,64 @@ static void pembersih(const char *akar)
  * pohon untuk semua kasus, sehingga sensor dari kasus sebelumnya masih ada dan
  * hasilnya salah — kegagalannya ada di uji, bukan di kode.
  */
+/* iGPU Intel tanpa hwmon: suhu dipinjam dari paket CPU, DENGAN tanda. */
+static void tes_suhu_gpu_pinjam(void)
+{
+    char akar[] = "/tmp/kabatask-gput-XXXXXX";
+    if (!mkdtemp(akar))
+        return;
+    setenv("KABATASK_SYS", akar, 1);
+
+    /* Kartu Intel tiruan tanpa folder hwmon (persis iGPU di laptop). */
+    tulis_nilai_pohon(akar, "class/drm/card0/device/vendor", "0x8086\n");
+
+    /* coretemp dengan Package id 0 = 49 C dan Core 0 = 55 C. */
+    tulis_nilai_pohon(akar, "class/hwmon/hwmon0/name", "coretemp\n");
+    tulis_nilai_pohon(akar, "class/hwmon/hwmon0/temp1_label", "Package id 0\n");
+    tulis_nilai_pohon(akar, "class/hwmon/hwmon0/temp1_input", "49000\n");
+    tulis_nilai_pohon(akar, "class/hwmon/hwmon0/temp2_label", "Core 0\n");
+    tulis_nilai_pohon(akar, "class/hwmon/hwmon0/temp2_input", "55000\n");
+
+    /* Kartu dibuat lewat pembaca asli, memakai KABATASK_DRM. */
+    char drm[600];
+    snprintf(drm, sizeof drm, "%s/class/drm", akar);
+    setenv("KABATASK_DRM", drm, 1);
+
+    struct pk_gpuinfo g;
+    pk_read_gpuinfo(&g);
+    PERIKSA(g.ada && strcmp(g.vendor, "Intel") == 0, "kartu Intel tiruan terbaca");
+    PERIKSA(g.suhu_c < 0, "iGPU tanpa hwmon: suhu kartu sendiri tidak terbaca");
+
+    pk_gpu_suhu_pinjam(&g);
+    PERIKSA(g.suhu_pinjam == 1 && g.suhu_c == 49,
+            "suhu dipinjam dari PAKET CPU (%d C), bukan inti tertinggi (55 C)",
+            g.suhu_c);
+    PERIKSA(strcmp(g.sensor_suhu, "coretemp") == 0, "asal pinjaman disebut: %s",
+            g.sensor_suhu);
+
+    /* Kartu AMD: TIDAK boleh meminjam (amdgpu punya hwmon sendiri). */
+    unsetenv("KABATASK_DRM");
+    char akar2[] = "/tmp/kabatask-gput-XXXXXX";
+    if (mkdtemp(akar2)) {
+        setenv("KABATASK_SYS", akar2, 1);
+        tulis_nilai_pohon(akar2, "class/drm/card0/device/vendor", "0x1002\n");
+        tulis_nilai_pohon(akar2, "class/hwmon/hwmon0/name", "k10temp\n");
+        tulis_nilai_pohon(akar2, "class/hwmon/hwmon0/temp1_input", "60000\n");
+        char d2[600];
+        snprintf(d2, sizeof d2, "%s/class/drm", akar2);
+        setenv("KABATASK_DRM", d2, 1);
+        struct pk_gpuinfo ga;
+        pk_read_gpuinfo(&ga);
+        pk_gpu_suhu_pinjam(&ga);
+        PERIKSA(ga.suhu_pinjam == 0 && ga.suhu_c < 0,
+                "kartu AMD tidak meminjam suhu CPU (tidak menyesatkan)");
+        unsetenv("KABATASK_DRM");
+        pembersih(akar2);
+    }
+    unsetenv("KABATASK_SYS");
+    pembersih(akar);
+}
+
 static void tes_suhu_cpu(void)
 {
     struct pk_suhu_cpu s;
@@ -900,6 +966,7 @@ int main(void)
     tes_gpu_struktur_laptop_pengguna();
     tes_zombie();
     tes_suhu_cpu();
+    tes_suhu_gpu_pinjam();
 
     printf("\n");
     if (gagal) {

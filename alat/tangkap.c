@@ -5,6 +5,7 @@
  * bukan menebak dari kode.
  *
  *   TETAP=8 ./tangkap 0 1     # halaman 0 (Proses), bahasa 1 (Inggris)
+ *   TETAP=8 ./tangkap 1 0 4   # Kinerja > GPU, bahasa Indonesia
  *   DUMP=1  ./tangkap 1 0     # cetak semua teks widget halaman Kinerja
  */
 #define _POSIX_C_SOURCE 200809L
@@ -53,7 +54,9 @@ int main(int argc, char **argv)
     Tcl_Eval(i, cmd);
     snprintf(cmd, sizeof cmd, "kabatask_halaman %d", halaman);
     Tcl_Eval(i, cmd);
-    snprintf(cmd, sizeof cmd, "kabatask_kinerja %d", halaman == 1 ? 0 : 0);
+    /* Sub-halaman Kinerja: 0 CPU, 1 Memori, 2 Disk, 3 Jaringan, 4 GPU. */
+    int jenis = argc > 3 ? atoi(argv[3]) : 0;
+    snprintf(cmd, sizeof cmd, "kabatask_kinerja %d", jenis);
     Tcl_Eval(i, cmd);
     Tcl_Eval(i, "update idletasks; wm deiconify .; update");
     tunggu(i, 20);

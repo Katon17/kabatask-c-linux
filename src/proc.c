@@ -1425,6 +1425,109 @@ int pk_baca_suhu_cpu(struct pk_suhu_cpu *out)
     return out->cpu_c >= 0;
 }
 
+/* ---------------------------------------------------- suhu GPU terintegrasi
+ *
+ * GPU terintegrasi Intel TIDAK punya hwmon sendiri. Hwmon i915 hanya dibuka
+ * untuk kartu diskret (DG1/DG2/Arc) pada kernel 6.12+, dan hanya di sana
+ * temp1_input berisi suhu paket GPU. Di laptop dengan HD/UHD/Iris Graphics,
+ * /sys/class/drm/cardN/device/hwmon tidak ada sama sekali — itulah sebabnya
+ * halaman GPU menampilkan "—" untuk Suhu.
+ *
+ * Yang TIDAK boleh dilakukan: mengisi angka CPU ke kolom suhu GPU seolah-olah
+ * itu suhu GPU. Yang dilakukan di sini: meminjam suhu paket CPU, dan
+ * menandainya (suhu_pinjam = 1) supaya antarmuka menuliskan asalnya —
+ * "paket CPU", bukan "suhu GPU".
+ *
+ * Hanya untuk Intel: pada AMD, iGPU memakai amdgpu yang memang membuka
+ * hwmon sendiri dengan temp1_input (edge). Kalau di sana tidak terbaca,
+ * menebak dari k10temp akan menyesatkan, jadi tidak dilakukan.
+ */
+void pk_gpu_suhu_pinjam(struct pk_gpuinfo *g)
+{
+    if (!g->ada || g->suhu_c >= 0 || g->suhu_pinjam)
+        return;
+    if (strcmp(g->vendor, "Intel") != 0)
+        return;
+
+    /* Sensor CPU yang bisa mewakili suhu paket, urut dari paling tepat. */
+    static const char *const kandidat[] = {"coretemp", "k10temp", "zenpower"};
+    char akar[400];
+    snprintf(akar, sizeof akar, "%s/class/hwmon", akar_sys());
+    DIR *d = opendir(akar);
+    if (!d)
+        return;
+
+    int terbaik = -1;
+    int prioritas = 99;
+    char sensor_terbaik[40] = "";
+
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        if (strncmp(e->d_name, "hwmon", 5) != 0)
+            continue;
+        char jalur[520];
+        snprintf(jalur, sizeof jalur, "%s/%.40s/name", akar, e->d_name);
+        FILE *f = fopen(jalur, "r");
+        if (!f)
+            continue;
+        char nama[40] = "";
+        if (!fgets(nama, sizeof nama, f))
+            nama[0] = '\0';
+        fclose(f);
+        size_t pn = strlen(nama);
+        while (pn > 0 && (nama[pn - 1] == '\n' || nama[pn - 1] == ' '))
+            nama[--pn] = '\0';
+
+        int prio = -1;
+        for (unsigned k = 0; k < sizeof kandidat / sizeof kandidat[0]; k++)
+            if (strcmp(nama, kandidat[k]) == 0)
+                prio = (int)k;
+        if (prio < 0 || prio >= prioritas)
+            continue;
+
+        /* Saluran berlabel "Package id 0" (coretemp) atau "Tctl"/"Tdie"
+         * (k10temp) adalah suhu paket — itu yang paling mendekati die GPU
+         * karena keduanya satu kemasan. Kalau label tidak terbaca, pakai
+         * saluran bernilai tertinggi. */
+        int suhu = -1, paket = -1;
+        for (int ch = 1; ch <= 16; ch++) {
+            char jl[560];
+            snprintf(jl, sizeof jl, "%s/%.40s/temp%d_label", akar, e->d_name, ch);
+            char label[60] = "";
+            FILE *fl = fopen(jl, "r");
+            if (fl) {
+                if (!fgets(label, sizeof label, fl))
+                    label[0] = '\0';
+                fclose(fl);
+            }
+            snprintf(jl, sizeof jl, "%s/%.40s/temp%d_input", akar, e->d_name, ch);
+            long v;
+            if (baca_angka(jl, &v) != 0)
+                continue;
+            int c = (int)(v / 1000);
+            if (c < -40 || c > 150)
+                continue;
+            if (c > suhu)
+                suhu = c;
+            if (strstr(label, "Package") || strstr(label, "Tctl") ||
+                strstr(label, "Tdie"))
+                paket = c;
+        }
+        if (suhu < 0)
+            continue;
+        terbaik = paket >= 0 ? paket : suhu;
+        prioritas = prio;
+        snprintf(sensor_terbaik, sizeof sensor_terbaik, "%s", nama);
+    }
+    closedir(d);
+
+    if (terbaik >= 0) {
+        g->suhu_c = terbaik;
+        g->suhu_pinjam = 1;
+        snprintf(g->sensor_suhu, sizeof g->sensor_suhu, "%s", sensor_terbaik);
+    }
+}
+
 void pk_gpu_perkiraan(struct pk_gpuinfo *g)
 {
     if (!g || !g->ada || g->pemakaian_pct >= 0)

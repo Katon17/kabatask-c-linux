@@ -115,11 +115,40 @@ adalah ujinya, bukan kodenya; sekarang tiap kasus memakai pohon baru.
 
 | Uji | Hasil |
 | --- | --- |
-| `make test` | 107 asersi lolos (6 baru) |
+| `make test` | 109 asersi lolos (8 baru) |
 | `tests/uji_ui` | semua lolos |
 | `make asan` | bersih |
 | `-Wall -Wextra -Werror` | bersih |
 | Tampilan nyata | `CPU temperature 52 °C (coretemp)`, `CPU fan 2400 RPM` |
+
+### Suhu GPU terintegrasi Intel: dipinjam dari paket CPU, dengan label
+
+Dilaporkan dengan tangkapan layar halaman GPU: **Suhu** dan **Kipas** kosong
+(`—`) di laptop dengan Intel HD Graphics 620.
+
+Sebabnya bukan bug, melainkan batas kernel: **hwmon i915 hanya dibuka untuk
+kartu diskret** (DG1/DG2/Arc, kernel 6.12+). GPU terintegrasi tidak punya
+`/sys/class/drm/cardN/device/hwmon` sama sekali.
+
+Yang **tidak** dilakukan: menaruh suhu CPU di kolom suhu GPU seolah-olah itu
+suhu GPU. Yang dilakukan: meminjam suhu **paket** CPU (saluran berlabel
+`Package id 0` / `Tctl`), lalu menandainya:
+
+```
+Suhu: 47 °C (paket CPU)
+```
+
+Aturannya:
+
+| Keadaan | Yang ditampilkan |
+| --- | --- |
+| Kartu punya hwmon sendiri (diskret/AMD) | `52 °C (amdgpu)` — sensor kartu |
+| iGPU Intel tanpa hwmon | `47 °C (paket CPU)` — ditandai pinjaman |
+| AMD tanpa sensor terbaca | `—` — **tidak** meminjam (amdgpu mestinya punya) |
+| Tidak ada coretemp | `—` |
+
+Suhu paket dipilih dari label, bukan dari nilai tertinggi: uji memakai
+`Package id 0 = 49 °C` dan `Core 0 = 55 °C`, dan yang benar diambil **49**.
 
 ### Belum
 

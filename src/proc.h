@@ -66,6 +66,9 @@ struct pk_gpuinfo {
     int mem_total_mb;                 /* memori total (dari i915, 0 = tak tahu) */
     int mem_terpakai_mb;              /* memori terpakai (0 = tak tahu) */
     int suhu_c;                       /* -1 = tidak terbaca */
+    int suhu_pinjam;                  /* 1 = angka suhu dipinjam dari paket CPU
+                                       * (iGPU Intel tidak punya hwmon sendiri) */
+    char sensor_suhu[40];             /* "coretemp", "amdgpu", ... — asal angka */
     int kipas_rpm;                    /* -1 = tidak terbaca */
     int maks_mhz, kini_mhz;           /* -1 = tidak terbaca */
     char sumber_pemakaian[40];        /* asal angka: "gt_busy (sysfs)",
@@ -82,6 +85,11 @@ void pk_read_gpuinfo(struct pk_gpuinfo *out);
  * perkiraan dari frekuensi (kini/maks)dan tulis asal-usulnya di catatan.
  * Tidak melakukan apa-apa kalau pemakaian sudah terbaca atau frekuensi kosong. */
 void pk_gpu_perkiraan(struct pk_gpuinfo *out);
+
+/* iGPU Intel tidak punya hwmon sendiri. Kalau suhu kartu tidak terbaca,
+ * pinjam suhu PAKET CPU (coretemp/k10temp) dan tandai suhu_pinjam = 1 supaya
+ * antarmuka menyebut asalnya. Tidak pernah dipanggil untuk AMD/NVIDIA. */
+void pk_gpu_suhu_pinjam(struct pk_gpuinfo *out);
 
 /* --- suhu CPU ---------------------------------------------------------- */
 /* Dibaca dari /sys/class/hwmon (coretemp, k10temp, zenpower, cpu_thermal;

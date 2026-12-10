@@ -194,6 +194,9 @@ static const char *T_frekuensi[2]   = {"Frekuensi", "Frequency"};
 static const char *T_suhu_cpu[2]    = {"Suhu CPU", "CPU temperature"};
 static const char *T_kipas_cpu[2]   = {"Kipas CPU", "CPU fan"};
 static const char *T_tak_ada_sensor[2] = {"tidak ada sensor", "no sensor"};
+/* iGPU Intel tidak punya sensor suhu sendiri; angka yang ditampilkan adalah
+ * suhu paket CPU. Kalimat ini WAJIB ikut, supaya tidak dikira suhu GPU. */
+static const char *T_suhu_paket[2] = {"paket CPU", "CPU package"};
 static const char *T_catatan[2]     = {"Catatan", "Note"};
 static const char *T_tidak_terbaca[2] = {"tidak terbaca", "not readable"};
 static const char *T_memori_n[2]    = {"Memori", "Memory"};
@@ -1227,8 +1230,11 @@ static void gambar_kinerja(struct pk_ui *ui)
     /* Beberapa kernel tidak membuka gt_busy tetapi selalu membuka frekuensi.
      * Supaya halaman GPU tidak kosong, pemakaian diperkirakan dari frekuensi
      * dan antarmuka menyebutkan bahwa itu perkiraan. */
-    if (ui->gpuinfo.ada)
+    if (ui->gpuinfo.ada) {
         pk_gpu_perkiraan(&ui->gpuinfo);
+        /* Hanya berpengaruh kalau suhu kartu sendiri tidak terbaca. */
+        pk_gpu_suhu_pinjam(&ui->gpuinfo);
+    }
     if (ui->nriwayat > 0 && ui->gpuinfo.pemakaian_pct >= 0)
         ui->riwayat_gpu[ui->nriwayat - 1] = (double)ui->gpuinfo.pemakaian_pct;
 
@@ -1726,8 +1732,13 @@ static void gambar_kinerja(struct pk_ui *ui)
                                       g->ada ? g->vendor : "-");
             if (g->suhu_c >= 0)
                 pos_r += (size_t)snprintf(rincian + pos_r, sizeof rincian - pos_r,
-                                          n ? "   ·   Temp: %d °C" : "   ·   Suhu: %d °C",
-                                          g->suhu_c);
+                                          n ? "   ·   Temp: %d °C (%s)"
+                                            : "   ·   Suhu: %d °C (%s)",
+                                          g->suhu_c,
+                                          g->suhu_pinjam ? T_suhu_paket[n]
+                                                         : (g->sensor_suhu[0]
+                                                                ? g->sensor_suhu
+                                                                : "-"));
             if (g->kini_mhz > 0)
                 pos_r += (size_t)snprintf(rincian + pos_r, sizeof rincian - pos_r,
                                           n ? "   ·   %d/%d MHz" : "   ·   %d/%d MHz",
@@ -1785,7 +1796,9 @@ static void gambar_kinerja(struct pk_ui *ui)
         snprintf(nilai[3], sizeof nilai[3], "%s",
                  g->pemakaian_pct >= 0 ? "—" : (n ? "not exposed" : "tidak dibuka"));
         if (g->suhu_c >= 0)
-            snprintf(nilai[4], sizeof nilai[4], "%d °C", g->suhu_c);
+            snprintf(nilai[4], sizeof nilai[4], "%d °C (%s)", g->suhu_c,
+                     g->suhu_pinjam ? T_suhu_paket[n]
+                                    : (g->sensor_suhu[0] ? g->sensor_suhu : "-"));
         else
             snprintf(nilai[4], sizeof nilai[4], "—");
         if (g->kipas_rpm > 0)
