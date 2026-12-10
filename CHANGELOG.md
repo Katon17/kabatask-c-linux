@@ -72,6 +72,61 @@ menyimpang. Menjalankannya langsung menemukan dua bug asli:
 
 Tangkapan layar sebelum/sesudah: `docs/bahasa-m41.png`.
 
+## [1.0.0-m42] — 2026-11-27
+
+### Suhu dan kipas CPU
+
+Sampai m41 KabaTask-C hanya membaca suhu **GPU**. Suhu CPU tidak pernah
+dibaca, padahal sumbernya jelas dan tanpa dependensi baru.
+
+Sumber: `/sys/class/hwmon/*/name` + `temp*_input` + `fan1_input`.
+
+| Sensor | Dipakai untuk |
+| --- | --- |
+| `coretemp` | Intel Core (per inti + package id) |
+| `k10temp` | AMD Family 10h+ |
+| `zenpower` | AMD Ryzen (di luar kernel resmi) |
+| `k8temp`, `cpu_thermal`, `soc_thermal` | AMD K8 lama, SoC ARM |
+| `acpitz` | **cadangan saja** — di banyak laptop ini sensor motherboard |
+
+Tiga keputusan yang dipegang:
+
+1. **Nama sensor selalu ditampilkan** bersama angkanya: `52 °C (coretemp)`.
+   Tanpa itu, `acpitz` akan dikira suhu inti CPU padahal bukan.
+2. **`acpitz` kalah dari sensor CPU sungguhan**, walaupun angkanya lebih
+   tinggi dan nomor hwmon-nya lebih kecil.
+3. **Nilai mustahil ditolak** (di luar −40…150 °C), dan kalau tidak ada sensor
+   sama sekali yang ditulis **"tidak ada sensor"** — bukan angka karangan.
+
+Dibaca tiap detak, jadi angkanya ikut berubah di layar.
+
+### Uji
+
+`tests/test_proc.c` membangun pohon hwmon **tiruan** (CI dan mesin pengembang
+tidak punya sensor suhu) dan memeriksa enam kasus: saluran tertinggi dipakai,
+`acpitz` tidak menang, `acpitz` sendirian tetap disebut namanya, nilai mustahil
+ditolak, kipas terbaca, dan sensor bukan-CPU (`nvme`) diabaikan.
+
+Catatan jujur: versi pertama uji ini gagal 3 kali karena **ujinya** memakai satu
+pohon untuk semua kasus, sehingga sensor kasus sebelumnya masih ada. Yang salah
+adalah ujinya, bukan kodenya; sekarang tiap kasus memakai pohon baru.
+
+### Bukti
+
+| Uji | Hasil |
+| --- | --- |
+| `make test` | 107 asersi lolos (6 baru) |
+| `tests/uji_ui` | semua lolos |
+| `make asan` | bersih |
+| `-Wall -Wextra -Werror` | bersih |
+| Tampilan nyata | `CPU temperature 52 °C (coretemp)`, `CPU fan 2400 RPM` |
+
+### Belum
+
+- **Suhu per proses tidak ada di Linux** — sensor hwmon bersifat per-perangkat.
+- **GPU per proses** (`/proc/<pid>/fdinfo` → `drm-engine-*`) belum dikerjakan;
+  disiapkan untuk m43 karena perlu kolom tabel baru.
+
 ## [1.0.0-m40] — 2026-11-27
 
 ### Pemeriksaan isi `.deb` di CI tidak pernah benar-benar bekerja

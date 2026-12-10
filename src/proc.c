@@ -1287,6 +1287,144 @@ void pk_read_gpuinfo(struct pk_gpuinfo *out)
  * maksimum. Kalau pemakaian tidak terbaca, halaman GPU memakai
  * "frekuensi sekarang / frekuensi maksimum" sebagai perkiraan pemakaian
  * supaya panelnya tidak kosong. Nilai itu ditandai jelas di antarmuka. */
+/* ------------------------------------------------------------------ suhu CPU
+ *
+ * Sampai m42 KabaTask-C hanya membaca suhu GPU. Suhu CPU tidak pernah dibaca,
+ * padahal sumbernya jelas dan tanpa dependensi:
+ *
+ *   /sys/class/hwmon/hwmonN/name        -> "coretemp", "k10temp", "zenpower",
+ *                                          "cpu_thermal", "acpitz", ...
+ *   /sys/class/hwmon/hwmonN/tempN_input -> milidegree Celsius
+ *   /sys/class/hwmon/hwmonN/fanN_input  -> RPM (sering tidak ada di laptop)
+ *
+ * Aturan yang dipegang: nama sensor HARUS ikut disimpan dan ditampilkan.
+ * Tanpa itu pengguna tidak bisa membedakan suhu CPU dengan suhu chipset —
+ * acpitz di banyak laptop justru sensor motherboard, bukan CPU. Sensor
+ * "acpitz" hanya dipakai kalau tidak ada sensor CPU sungguhan, dan namanya
+ * tetap disebut supaya jelas asalnya.
+ */
+
+/* Nama sensor hwmon yang benar-benar mengukur CPU, urut dari paling dipercaya. */
+static const char *const SENSOR_CPU[] = {
+    "coretemp",    /* Intel Core (per inti + package id) */
+    "k10temp",     /* AMD Family 10h+ */
+    "zenpower",    /* AMD Ryzen, di luar kernel resmi */
+    "k8temp",      /* AMD K8 lama */
+    "cpu_thermal", /* SoC ARM / Raspberry Pi */
+    "soc_thermal",
+};
+
+static int sensor_cpu_peringkat(const char *nama)
+{
+    for (unsigned k = 0; k < sizeof SENSOR_CPU / sizeof SENSOR_CPU[0]; k++)
+        if (strcmp(nama, SENSOR_CPU[k]) == 0)
+            return (int)k;
+    return -1;
+}
+
+/* Cari suhu CPU sungguhan. Mengembalikan 1 kalau dapat.
+ *
+ * Untuk coretemp/k10temp dipakai suhu TERTINGGI di antara semua temp*_input
+ * (biasanya Package id 0, tetapi pada sebagian CPU hanya inti yang dibuka).
+ * Untuk acpitz dipakai temp1_input apa adanya.
+ */
+int pk_baca_suhu_cpu(struct pk_suhu_cpu *out)
+{
+    out->cpu_c = -1;
+    out->kipas_rpm = -1;
+    out->sensor[0] = '\0';
+
+    char akar[400];
+    snprintf(akar, sizeof akar, "%s/class/hwmon", akar_sys());
+    DIR *d = opendir(akar);
+    if (!d)
+        return 0;
+
+    int peringkat_terbaik = 99;   /* 99 = belum ada; 100 = acpitz (cadangan) */
+    int suhu_cadangan = -1;
+    char sensor_cadangan[40] = "";
+    int kipas_cadangan = -1;
+
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        if (strncmp(e->d_name, "hwmon", 5) != 0)
+            continue;
+
+        char jalur_nama[520];
+        snprintf(jalur_nama, sizeof jalur_nama, "%s/%.40s/name", akar, e->d_name);
+        FILE *f = fopen(jalur_nama, "r");
+        if (!f)
+            continue;
+        char nama[40] = "";
+        if (!fgets(nama, sizeof nama, f)) {
+            fclose(f);
+            continue;
+        }
+        fclose(f);
+        size_t n = strlen(nama);
+        while (n > 0 && (nama[n - 1] == '\n' || nama[n - 1] == ' '))
+            nama[--n] = '\0';
+
+        int peringkat = sensor_cpu_peringkat(nama);
+        int acpitz = (strcmp(nama, "acpitz") == 0);
+        if (peringkat < 0 && !acpitz)
+            continue;
+
+        /* suhu tertinggi dari semua saluran sensor ini */
+        int suhu = -1;
+        for (int ch = 1; ch <= 16; ch++) {
+            char jalur[560];
+            snprintf(jalur, sizeof jalur, "%s/%.40s/temp%d_input", akar, e->d_name, ch);
+            long v;
+            if (baca_angka(jalur, &v) != 0)
+                continue;
+            int c = (int)(v / 1000);
+            /* nilai di luar akal sehat = sensor rusak, jangan ditampilkan */
+            if (c < -40 || c > 150)
+                continue;
+            if (c > suhu)
+                suhu = c;
+        }
+        if (suhu < 0)
+            continue;
+
+        /* kipas: fan1_input kalau ada */
+        int rpm = -1;
+        char jalur_kipas[560];
+        snprintf(jalur_kipas, sizeof jalur_kipas, "%s/%.40s/fan1_input", akar,
+                 e->d_name);
+        long r;
+        if (baca_angka(jalur_kipas, &r) == 0 && r > 0 && r < 100000)
+            rpm = (int)r;
+
+        if (acpitz) {
+            if (suhu_cadangan < 0) {
+                suhu_cadangan = suhu;
+                snprintf(sensor_cadangan, sizeof sensor_cadangan, "%s", nama);
+                kipas_cadangan = rpm;
+            }
+            continue;
+        }
+
+        if (peringkat < peringkat_terbaik) {
+            peringkat_terbaik = peringkat;
+            out->cpu_c = suhu;
+            out->kipas_rpm = rpm;
+            snprintf(out->sensor, sizeof out->sensor, "%s", nama);
+        }
+    }
+    closedir(d);
+
+    /* Sensor CPU sungguhan tidak ada: pakai acpitz, tetapi NAMA-nya tetap
+     * disebut supaya pengguna tahu ini bukan sensor inti CPU. */
+    if (out->cpu_c < 0 && suhu_cadangan >= 0) {
+        out->cpu_c = suhu_cadangan;
+        out->kipas_rpm = kipas_cadangan;
+        snprintf(out->sensor, sizeof out->sensor, "%s", sensor_cadangan);
+    }
+    return out->cpu_c >= 0;
+}
+
 void pk_gpu_perkiraan(struct pk_gpuinfo *g)
 {
     if (!g || !g->ada || g->pemakaian_pct >= 0)

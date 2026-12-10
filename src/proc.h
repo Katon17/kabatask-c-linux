@@ -83,6 +83,19 @@ void pk_read_gpuinfo(struct pk_gpuinfo *out);
  * Tidak melakukan apa-apa kalau pemakaian sudah terbaca atau frekuensi kosong. */
 void pk_gpu_perkiraan(struct pk_gpuinfo *out);
 
+/* --- suhu CPU ---------------------------------------------------------- */
+/* Dibaca dari /sys/class/hwmon (coretemp, k10temp, zenpower, cpu_thermal;
+ * acpitz hanya sebagai cadangan). Tanpa dependensi dan tanpa root.
+ * `sensor` WAJIB ditampilkan bersama angkanya: acpitz adalah sensor
+ * motherboard di banyak laptop, bukan sensor inti CPU. */
+struct pk_suhu_cpu {
+    int cpu_c;          /* -1 = tidak terbaca / tidak ada sensor */
+    int kipas_rpm;      /* -1 = tidak ada fan1_input */
+    char sensor[40];    /* "coretemp", "k10temp", "acpitz", ... */
+};
+
+int pk_baca_suhu_cpu(struct pk_suhu_cpu *out);
+
 /* Pemakaian GPU lewat perf_event_open pada PMU i915 — jalur yang dipakai
  * intel-gpu-top. Berhasil kalau /proc/sys/kernel/perf_event_paranoid <= 0.
  * 0 = angka terisi, -1 = tidak diizinkan / tidak tersedia. */

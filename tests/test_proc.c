@@ -747,6 +747,141 @@ static void tes_zombie(void)
     PERIKSA(pk_masih_hidup((int)anak) == 0, "setelah dipungut tetap mati");
 }
 
+
+/* --- suhu CPU (m42) ---------------------------------------------------- */
+
+static void tulis_nilai(const char *jalur, const char *isi)
+{
+    char folder[512];
+    snprintf(folder, sizeof folder, "%s", jalur);
+    char *garis = strrchr(folder, '/');
+    if (garis) {
+        *garis = '\0';
+        char perintah[600];
+        snprintf(perintah, sizeof perintah, "mkdir -p '%s'", folder);
+        if (system(perintah) != 0)
+            fprintf(stderr, "mkdir gagal: %s\n", folder);
+    }
+    FILE *f = fopen(jalur, "w");
+    if (!f)
+        return;
+    fputs(isi, f);
+    fclose(f);
+}
+
+static void pembersih(const char *akar)
+{
+    char perintah[600];
+    snprintf(perintah, sizeof perintah, "rm -rf '%s'", akar);
+    if (system(perintah) != 0)
+        fprintf(stderr, "pembersihan gagal: %s\n", akar);
+}
+
+/* Bangun pohon hwmon tiruan, lalu periksa hasil pk_baca_suhu_cpu().
+ *
+ * Uji ini perlu karena mesin pengembang dan runner CI sama-sama tidak punya
+ * sensor suhu. Tanpa pohon tiruan, seluruh fungsi ini hanya "kelihatan benar".
+ *
+ * PENTING: tiap kasus memakai pohon BARU. Versi pertama uji ini memakai satu
+ * pohon untuk semua kasus, sehingga sensor dari kasus sebelumnya masih ada dan
+ * hasilnya salah — kegagalannya ada di uji, bukan di kode.
+ */
+static void tes_suhu_cpu(void)
+{
+    struct pk_suhu_cpu s;
+    char akar[64];
+    char jalur[600];
+
+    /* --- kasus 1: coretemp dengan dua saluran --- */
+    snprintf(akar, sizeof akar, "/tmp/kabatask-hw-XXXXXX");
+    if (!mkdtemp(akar)) { PERIKSA(0, "hwmon: mkdtemp gagal"); return; }
+    setenv("KABATASK_SYS", akar, 1);
+    snprintf(jalur, sizeof jalur, "%s/class/hwmon/hwmon0/name", akar);
+    tulis_nilai(jalur, "coretemp\n");
+    snprintf(jalur, sizeof jalur, "%s/class/hwmon/hwmon0/temp1_input", akar);
+    tulis_nilai(jalur, "48000\n");
+    snprintf(jalur, sizeof jalur, "%s/class/hwmon/hwmon0/temp2_input", akar);
+    tulis_nilai(jalur, "52000\n");
+    int dapat = pk_baca_suhu_cpu(&s);
+    PERIKSA(dapat && s.cpu_c == 52, "suhu CPU dari coretemp, saluran tertinggi: %d C",
+            s.cpu_c);
+    PERIKSA(strcmp(s.sensor, "coretemp") == 0, "nama sensor ikut disimpan: %s", s.sensor);
+    pembersih(akar);
+
+    /* --- kasus 2: acpitz tidak boleh menang atas coretemp --- */
+    snprintf(akar, sizeof akar, "/tmp/kabatask-hw-XXXXXX");
+    if (!mkdtemp(akar)) { PERIKSA(0, "hwmon: mkdtemp gagal"); return; }
+    setenv("KABATASK_SYS", akar, 1);
+    snprintf(jalur, sizeof jalur, "%s/class/hwmon/hwmon0/name", akar);
+    tulis_nilai(jalur, "acpitz\n");
+    snprintf(jalur, sizeof jalur, "%s/class/hwmon/hwmon0/temp1_input", akar);
+    tulis_nilai(jalur, "78000\n");
+    snprintf(jalur, sizeof jalur, "%s/class/hwmon/hwmon1/name", akar);
+    tulis_nilai(jalur, "coretemp\n");
+    snprintf(jalur, sizeof jalur, "%s/class/hwmon/hwmon1/temp1_input", akar);
+    tulis_nilai(jalur, "52000\n");
+    dapat = pk_baca_suhu_cpu(&s);
+    PERIKSA(dapat && s.cpu_c == 52 && strcmp(s.sensor, "coretemp") == 0,
+            "acpitz kalah dari sensor CPU sungguhan: %d C dari %s", s.cpu_c, s.sensor);
+    pembersih(akar);
+
+    /* --- kasus 3: hanya acpitz, nama tetap disebut --- */
+    snprintf(akar, sizeof akar, "/tmp/kabatask-hw-XXXXXX");
+    if (!mkdtemp(akar)) { PERIKSA(0, "hwmon: mkdtemp gagal"); return; }
+    setenv("KABATASK_SYS", akar, 1);
+    snprintf(jalur, sizeof jalur, "%s/class/hwmon/hwmon0/name", akar);
+    tulis_nilai(jalur, "acpitz\n");
+    snprintf(jalur, sizeof jalur, "%s/class/hwmon/hwmon0/temp1_input", akar);
+    tulis_nilai(jalur, "61000\n");
+    dapat = pk_baca_suhu_cpu(&s);
+    PERIKSA(dapat && s.cpu_c == 61 && strcmp(s.sensor, "acpitz") == 0,
+            "acpitz dipakai sebagai cadangan dan namanya disebut: %d C dari %s",
+            s.cpu_c, s.sensor);
+    pembersih(akar);
+
+    /* --- kasus 4: nilai mustahil ditolak --- */
+    snprintf(akar, sizeof akar, "/tmp/kabatask-hw-XXXXXX");
+    if (!mkdtemp(akar)) { PERIKSA(0, "hwmon: mkdtemp gagal"); return; }
+    setenv("KABATASK_SYS", akar, 1);
+    snprintf(jalur, sizeof jalur, "%s/class/hwmon/hwmon0/name", akar);
+    tulis_nilai(jalur, "k10temp\n");
+    snprintf(jalur, sizeof jalur, "%s/class/hwmon/hwmon0/temp1_input", akar);
+    tulis_nilai(jalur, "999000\n");
+    dapat = pk_baca_suhu_cpu(&s);
+    PERIKSA(!dapat && s.cpu_c < 0, "nilai sensor mustahil (999 C) ditolak");
+    pembersih(akar);
+
+    /* --- kasus 5: kipas terbaca bersama suhu --- */
+    snprintf(akar, sizeof akar, "/tmp/kabatask-hw-XXXXXX");
+    if (!mkdtemp(akar)) { PERIKSA(0, "hwmon: mkdtemp gagal"); return; }
+    setenv("KABATASK_SYS", akar, 1);
+    snprintf(jalur, sizeof jalur, "%s/class/hwmon/hwmon0/name", akar);
+    tulis_nilai(jalur, "k10temp\n");
+    snprintf(jalur, sizeof jalur, "%s/class/hwmon/hwmon0/temp1_input", akar);
+    tulis_nilai(jalur, "55000\n");
+    snprintf(jalur, sizeof jalur, "%s/class/hwmon/hwmon0/fan1_input", akar);
+    tulis_nilai(jalur, "2400\n");
+    dapat = pk_baca_suhu_cpu(&s);
+    PERIKSA(dapat && s.kipas_rpm == 2400, "kipas CPU terbaca: %d C, %d rpm",
+            s.cpu_c, s.kipas_rpm);
+    pembersih(akar);
+
+    /* --- kasus 6: bukan sensor CPU, tanpa angka karangan --- */
+    snprintf(akar, sizeof akar, "/tmp/kabatask-hw-XXXXXX");
+    if (!mkdtemp(akar)) { PERIKSA(0, "hwmon: mkdtemp gagal"); return; }
+    setenv("KABATASK_SYS", akar, 1);
+    snprintf(jalur, sizeof jalur, "%s/class/hwmon/hwmon0/name", akar);
+    tulis_nilai(jalur, "nvme\n");
+    snprintf(jalur, sizeof jalur, "%s/class/hwmon/hwmon0/temp1_input", akar);
+    tulis_nilai(jalur, "41000\n");
+    dapat = pk_baca_suhu_cpu(&s);
+    PERIKSA(!dapat && s.cpu_c == -1 && s.sensor[0] == '\0',
+            "sensor bukan-CPU (nvme) diabaikan, tanpa angka karangan");
+    pembersih(akar);
+
+    unsetenv("KABATASK_SYS");
+}
+
 int main(void)
 {
     printf("KabaTask-C — tes sampler /proc\n");
@@ -764,6 +899,7 @@ int main(void)
     tes_gpu_power_dan_kartu_kedua();
     tes_gpu_struktur_laptop_pengguna();
     tes_zombie();
+    tes_suhu_cpu();
 
     printf("\n");
     if (gagal) {

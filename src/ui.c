@@ -78,6 +78,7 @@ struct pk_ui {
     int nriwayat;
 
     struct pk_gpuinfo gpuinfo;      /* dibaca ulang tiap detak (sysfs, murah) */
+    struct pk_suhu_cpu suhu_cpu;    /* hwmon: suhu/kipas CPU (m42) */
 
     struct pk_cpuinfo cpuinfo;      /* dibaca sekali saat mulai */
     int mhz_sekarang;
@@ -187,6 +188,12 @@ static const char *T_memori_gpu[2]  = {"Memori", "Memory"};
 static const char *T_suhu[2]        = {"Suhu", "Temperature"};
 static const char *T_kipas[2]       = {"Kipas", "Fan"};
 static const char *T_frekuensi[2]   = {"Frekuensi", "Frequency"};
+/* Nilai suhu selalu disertai NAMA SENSORNYA (coretemp/k10temp/acpitz).
+ * acpitz di banyak laptop adalah sensor motherboard, bukan inti CPU — tanpa
+ * nama sensor, angkanya menyesatkan. */
+static const char *T_suhu_cpu[2]    = {"Suhu CPU", "CPU temperature"};
+static const char *T_kipas_cpu[2]   = {"Kipas CPU", "CPU fan"};
+static const char *T_tak_ada_sensor[2] = {"tidak ada sensor", "no sensor"};
 static const char *T_catatan[2]     = {"Catatan", "Note"};
 static const char *T_tidak_terbaca[2] = {"tidak terbaca", "not readable"};
 static const char *T_memori_n[2]    = {"Memori", "Memory"};
@@ -1212,6 +1219,10 @@ static void gambar_kinerja(struct pk_ui *ui)
     }
 
     ui->mhz_sekarang = pk_cpu_mhz_sekarang();
+    /* Suhu CPU dibaca tiap detak. Biayanya beberapa fopen di /sys, sama
+     * seperti pembacaan GPU; tanpa ini suhu hanya terbaca sekali saat mulai
+     * dan tidak akan pernah berubah di layar. */
+    pk_baca_suhu_cpu(&ui->suhu_cpu);
     pk_read_gpuinfo(&ui->gpuinfo);
     /* Beberapa kernel tidak membuka gt_busy tetapi selalu membuka frekuensi.
      * Supaya halaman GPU tidak kosong, pemakaian diperkirakan dari frekuensi
@@ -1448,6 +1459,25 @@ static void gambar_kinerja(struct pk_ui *ui)
         ps_tambah(&p, "%s.cache.v configure -text {L1 %d KB, L2 %.1f MB, L3 %.1f MB};",
                   dasar_stat, ui->cpuinfo.l1_kb, ui->cpuinfo.l2_kb / 1024.0,
                   ui->cpuinfo.l3_kb / 1024.0);
+
+        /* --- suhu & kipas CPU (m42) ---
+         * Dua baris memakai slot yang sama dengan halaman lain; labelnya
+         * diganti supaya tidak tertinggal tulisan halaman sebelumnya.
+         * Kalau sensor tidak ada, yang ditulis "tidak ada sensor" — bukan
+         * angka karangan dan bukan tanda hubung tanpa penjelasan. */
+        ps_tambah(&p, "%s.uptime.l configure -text {%s};", dasar_stat, T_suhu_cpu[n]);
+        ps_tambah(&p, "%s.cache.l configure -text {%s};", dasar_stat, T_kipas_cpu[n]);
+        if (ui->suhu_cpu.cpu_c >= 0)
+            ps_tambah(&p, "%s.uptime.v configure -text {%d °C (%s)};", dasar_stat,
+                      ui->suhu_cpu.cpu_c, ui->suhu_cpu.sensor);
+        else
+            ps_tambah(&p, "%s.uptime.v configure -text {%s};", dasar_stat,
+                      T_tak_ada_sensor[n]);
+        if (ui->suhu_cpu.kipas_rpm > 0)
+            ps_tambah(&p, "%s.cache.v configure -text {%d RPM};", dasar_stat,
+                      ui->suhu_cpu.kipas_rpm);
+        else
+            ps_tambah(&p, "%s.cache.v configure -text {—};", dasar_stat);
     } else if (jenis == 1) {
         double total_gb = a->sys.mem_total_kb / 1048576.0;
         /* Delapan kotak: (1) Pemakaian (2) Terpakai (3) Tersedia (4) Cadangan
