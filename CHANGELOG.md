@@ -163,6 +163,42 @@ Ini bukan kekurangan yang bisa ditambal:
   Kipas laptop pendingin CPU dan GPU sekaligus dan dibaca driver EC sebagai
   satu angka — jadi angka kipas itu **kipas perangkat**, bukan kipas GPU.
 
+## [1.0.0-m45] — 2026-11-27
+
+### Kipas di halaman GPU
+
+Diminta setelah halaman GPU menampilkan Suhu tetapi kolom **Kipas** masih `—`.
+
+Sebabnya: `pk_read_gpuinfo()` hanya membaca `fan1_input` dari hwmon **kartu**,
+dan GPU terintegrasi tidak punya hwmon sama sekali. Sementara itu laptop
+seperti ThinkPad X270 hanya membuka **satu** `fan1_input` untuk seluruh
+perangkat.
+
+Yang dilakukan: kalau kartu tidak punya kipas sendiri, angka kipas
+**perangkat** dipinjam dari driver EC — dan ditandai:
+
+```
+Kipas: 2800 RPM (kipas perangkat)
+```
+
+Yang **tidak** dilakukan: menamainya "kipas GPU". Di X270 satu kipas
+mendinginkan CPU dan GPU sekaligus, jadi angka itu milik perangkat, bukan
+milik kartu grafis. Menulis "kipas GPU" akan mengarang perangkat keras yang
+tidak ada.
+
+Kartu diskret tetap memakai kipasnya sendiri dari hwmon `amdgpu` (tanpa
+tanda), karena di sana memang ada kipas per-kartu.
+
+### Bukti
+
+| Uji | Hasil |
+| --- | --- |
+| `make test` | 123 asersi lolos (4 baru) |
+| `tests/uji_ui` | semua lolos |
+| `make asan` | bersih |
+| `-Wall -Wextra -Werror -D_FORTIFY_SOURCE=2` | bersih |
+| Tampilan (sysfs X270) | `Suhu 45 °C (paket CPU)`, `Kipas 2800 RPM (kipas perangkat)` |
+
 ## [1.0.0-m44] — 2026-11-27
 
 ### Kipas selalu "—" karena dicari di sensor yang salah

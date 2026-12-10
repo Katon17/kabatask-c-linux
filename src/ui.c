@@ -197,6 +197,9 @@ static const char *T_tak_ada_sensor[2] = {"tidak ada sensor", "no sensor"};
 /* iGPU Intel tidak punya sensor suhu sendiri; angka yang ditampilkan adalah
  * suhu paket CPU. Kalimat ini WAJIB ikut, supaya tidak dikira suhu GPU. */
 static const char *T_suhu_paket[2] = {"paket CPU", "CPU package"};
+/* Satu kipas untuk seluruh perangkat (laptop): angka yang sama mendinginkan
+ * CPU dan GPU. Ditampilkan di halaman GPU, tetapi disebut apa adanya. */
+static const char *T_kipas_perangkat[2] = {"kipas perangkat", "device fan"};
 static const char *T_catatan[2]     = {"Catatan", "Note"};
 static const char *T_tidak_terbaca[2] = {"tidak terbaca", "not readable"};
 static const char *T_memori_n[2]    = {"Memori", "Memory"};
@@ -1234,6 +1237,8 @@ static void gambar_kinerja(struct pk_ui *ui)
         pk_gpu_perkiraan(&ui->gpuinfo);
         /* Hanya berpengaruh kalau suhu kartu sendiri tidak terbaca. */
         pk_gpu_suhu_pinjam(&ui->gpuinfo);
+        /* Dan kalau kartu tidak punya kipas sendiri (semua iGPU). */
+        pk_gpu_kipas_pinjam(&ui->gpuinfo);
     }
     if (ui->nriwayat > 0 && ui->gpuinfo.pemakaian_pct >= 0)
         ui->riwayat_gpu[ui->nriwayat - 1] = (double)ui->gpuinfo.pemakaian_pct;
@@ -1814,7 +1819,10 @@ static void gambar_kinerja(struct pk_ui *ui)
                                     : (g->sensor_suhu[0] ? g->sensor_suhu : "-"));
         else
             snprintf(nilai[4], sizeof nilai[4], "—");
-        if (g->kipas_rpm > 0)
+        if (g->kipas_rpm > 0 && g->kipas_perangkat)
+            snprintf(nilai[5], sizeof nilai[5], "%d RPM (%s)", g->kipas_rpm,
+                     T_kipas_perangkat[n]);
+        else if (g->kipas_rpm > 0)
             snprintf(nilai[5], sizeof nilai[5], "%d RPM", g->kipas_rpm);
         else
             snprintf(nilai[5], sizeof nilai[5], "—");

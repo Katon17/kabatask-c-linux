@@ -68,6 +68,13 @@ struct pk_gpuinfo {
     int suhu_c;                       /* -1 = tidak terbaca */
     int suhu_pinjam;                  /* 1 = angka suhu dipinjam dari paket CPU
                                        * (iGPU Intel tidak punya hwmon sendiri) */
+    /* Kipas. Kartu diskret (amdgpu) membuka fan1_input sendiri. iGPU tidak:
+     * satu kipas perangkat mendinginkan CPU dan GPU sekaligus, jadi angka itu
+     * DIPINJAM dan ditandai kipas_perangkat = 1 — tidak pernah disebut
+     * "kipas GPU". */
+    int kipas_perangkat;
+    char sensor_kipas_gpu[40];
+    int kipas_pct_gpu;
     char sensor_suhu[40];             /* "coretemp", "amdgpu", ... — asal angka */
     int kipas_rpm;                    /* -1 = tidak terbaca */
     int maks_mhz, kini_mhz;           /* -1 = tidak terbaca */
@@ -90,6 +97,10 @@ void pk_gpu_perkiraan(struct pk_gpuinfo *out);
  * pinjam suhu PAKET CPU (coretemp/k10temp) dan tandai suhu_pinjam = 1 supaya
  * antarmuka menyebut asalnya. Tidak pernah dipanggil untuk AMD/NVIDIA. */
 void pk_gpu_suhu_pinjam(struct pk_gpuinfo *out);
+
+/* Kalau kartu tidak punya fan*_input sendiri (semua iGPU), pinjam kipas
+ * PERANGKAT dari driver EC dan tandai kipas_perangkat = 1. */
+void pk_gpu_kipas_pinjam(struct pk_gpuinfo *out);
 
 /* --- suhu CPU ---------------------------------------------------------- */
 /* Dibaca dari /sys/class/hwmon (coretemp, k10temp, zenpower, cpu_thermal;

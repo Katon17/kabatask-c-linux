@@ -972,6 +972,9 @@ void pk_read_gpuinfo(struct pk_gpuinfo *out)
     out->pemakaian_pct = -1;
     out->suhu_c = -1;
     out->kipas_rpm = -1;
+    out->kipas_perangkat = 0;
+    out->kipas_pct_gpu = -1;
+    out->sensor_kipas_gpu[0] = '\0';
     out->maks_mhz = -1;
     out->kini_mhz = -1;
     out->rc6_ms = -1;
@@ -1659,6 +1662,34 @@ void pk_gpu_suhu_pinjam(struct pk_gpuinfo *g)
         g->suhu_pinjam = 1;
         snprintf(g->sensor_suhu, sizeof g->sensor_suhu, "%s", sensor_terbaik);
     }
+}
+
+/* ------------------------------------------------- kipas untuk halaman GPU
+ *
+ * Kartu diskret membuka fan1_input sendiri di hwmon-nya (amdgpu), dan itu
+ * sudah dibaca pk_read_gpuinfo(). GPU terintegrasi tidak punya apa pun.
+ *
+ * Di laptop seperti ThinkPad X270 hanya ada SATU kipas untuk seluruh
+ * perangkat — angka yang sama mendinginkan CPU dan GPU. Menampilkannya di
+ * halaman GPU memang berguna, tetapi harus disebut apa adanya: kipas
+ * PERANGKAT, bukan kipas GPU. Karena itu kipas_perangkat = 1 dan antarmuka
+ * menulis "(kipas perangkat)".
+ */
+void pk_gpu_kipas_pinjam(struct pk_gpuinfo *g)
+{
+    if (!g->ada || g->kipas_rpm > 0 || g->kipas_perangkat)
+        return;
+
+    char asal[40] = "";
+    int persen = -1;
+    int rpm = cari_kipas(asal, sizeof asal, &persen);
+    if (rpm <= 0)
+        return;
+
+    g->kipas_rpm = rpm;
+    g->kipas_pct_gpu = persen;
+    g->kipas_perangkat = 1;
+    snprintf(g->sensor_kipas_gpu, sizeof g->sensor_kipas_gpu, "%.39s", asal);
 }
 
 void pk_gpu_perkiraan(struct pk_gpuinfo *g)

@@ -794,6 +794,57 @@ static void tulis_nilai_pohon(const char *akar, const char *relatif, const char 
  * pohon untuk semua kasus, sehingga sensor dari kasus sebelumnya masih ada dan
  * hasilnya salah — kegagalannya ada di uji, bukan di kode.
  */
+/* Kipas untuk halaman GPU (m44).
+ *
+ * iGPU tidak punya kipas sendiri; satu kipas perangkat mendinginkan CPU dan
+ * GPU sekaligus. Angkanya dipinjam dan HARUS ditandai, supaya tidak disebut
+ * "kipas GPU".
+ */
+static void tes_kipas_gpu_perangkat(void)
+{
+    char akar[] = "/tmp/kabatask-gkf-XXXXXX";
+    if (!mkdtemp(akar))
+        return;
+    setenv("KABATASK_SYS", akar, 1);
+    tulis_nilai_pohon(akar, "class/drm/card0/device/vendor", "0x8086\n");
+    tulis_nilai_pohon(akar, "class/hwmon/hwmon0/name", "thinkpad\n");
+    tulis_nilai_pohon(akar, "class/hwmon/hwmon0/fan1_input", "3100\n");
+    tulis_nilai_pohon(akar, "class/hwmon/hwmon0/pwm1", "128\n");
+    char drm[600];
+    snprintf(drm, sizeof drm, "%s/class/drm", akar);
+    setenv("KABATASK_DRM", drm, 1);
+
+    struct pk_gpuinfo g;
+    pk_read_gpuinfo(&g);
+    PERIKSA(g.kipas_rpm <= 0, "iGPU: kartu sendiri tidak punya kipas");
+    pk_gpu_kipas_pinjam(&g);
+    PERIKSA(g.kipas_rpm == 3100 && g.kipas_perangkat == 1,
+            "kipas perangkat dipinjam untuk halaman GPU: %d RPM (tanda %d)",
+            g.kipas_rpm, g.kipas_perangkat);
+    PERIKSA(strcmp(g.sensor_kipas_gpu, "thinkpad") == 0, "asal kipas disebut: %s",
+            g.sensor_kipas_gpu);
+    PERIKSA(g.kipas_pct_gpu == 50, "PWM 128/255 terbaca 50%%: %d", g.kipas_pct_gpu);
+
+    /* Tanpa kipas sama sekali: tetap kosong, jangan mengarang. */
+    char akar2[] = "/tmp/kabatask-gkf-XXXXXX";
+    if (mkdtemp(akar2)) {
+        setenv("KABATASK_SYS", akar2, 1);
+        tulis_nilai_pohon(akar2, "class/drm/card0/device/vendor", "0x8086\n");
+        char d2[600];
+        snprintf(d2, sizeof d2, "%s/class/drm", akar2);
+        setenv("KABATASK_DRM", d2, 1);
+        struct pk_gpuinfo g2;
+        pk_read_gpuinfo(&g2);
+        pk_gpu_kipas_pinjam(&g2);
+        PERIKSA(g2.kipas_rpm <= 0 && g2.kipas_perangkat == 0,
+                "tanpa fan*_input: kipas tetap kosong, bukan angka karangan");
+        pembersih(akar2);
+    }
+    unsetenv("KABATASK_DRM");
+    unsetenv("KABATASK_SYS");
+    pembersih(akar);
+}
+
 /* Kipas dicari TERPISAH dari sensor suhu (m42b).
  *
  * Kasus ThinkPad/Dell: coretemp hanya punya temp, kipas ada di driver EC
@@ -1020,6 +1071,7 @@ int main(void)
     tes_suhu_cpu();
     tes_suhu_gpu_pinjam();
     tes_kipas_hwmon_lain();
+    tes_kipas_gpu_perangkat();
 
     printf("\n");
     if (gagal) {
